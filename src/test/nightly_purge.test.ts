@@ -40,7 +40,8 @@ class KeptByWorkspace extends WorkspaceEvent {
   @TimeField() declare at: Date;
 }
 
-const instance = () => new NightlyPurge(Bookkeeping(), 3);
+const open = Bookkeeping();
+const instance = () => new NightlyPurge(open, 3);
 
 let daysAhead = 0;
 const twoNightsLater = () =>
