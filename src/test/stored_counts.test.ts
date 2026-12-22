@@ -56,17 +56,27 @@ const PageDays = RegisterEventRollup(Visit, "page_days", {
 
 const daysAgo = (days: number) => new Date(TODAY - days * MS_PER_DAY);
 
+const visit = (days: number, page: string) => ({
+  at: daysAgo(days),
+  page,
+  origin: { country: "be", city: "Liège" },
+  status: 200,
+  ms: 10,
+  visitor: "ada",
+});
+
+async function loseEventsBehindTheStore(workspace: string): Promise<void> {
+  await Schema.list()
+    .get(VISITS)
+    ?.instance(workspace)
+    .table(VISITS)
+    .filter((event) => event.key("page").eq(LOST))
+    .delete()
+    .run();
+}
+
 describe("the stored counts of a rollup", () => {
   let workspace: string;
-
-  const visit = (days: number, page: string) => ({
-    at: daysAgo(days),
-    page,
-    origin: { country: "be", city: "Liège" },
-    status: 200,
-    ms: 10,
-    visitor: "ada",
-  });
 
   async function pageDays(): Promise<string[]> {
     const rows = await GetEventRollup(PageDays, workspace).read();
@@ -80,16 +90,6 @@ describe("the stored counts of a rollup", () => {
         totalMs,
       ].join(" "),
     );
-  }
-
-  async function loseEventsBehindTheStore(): Promise<void> {
-    await Schema.list()
-      .get(VISITS)
-      ?.instance(workspace)
-      .table(VISITS)
-      .filter((event) => event.key("page").eq(LOST))
-      .delete()
-      .run();
   }
 
   beforeEach(async () => {
@@ -110,6 +110,11 @@ describe("the stored counts of a rollup", () => {
 
   const COUNTED = ["5 /a be 1 0 10", "5 lost be 1 0 10"];
 
+  const restoreOnTheirDay = () =>
+    GetEventRollup(PageDays, workspace).restore([
+      { start: daysAgo(5), page: "/old", country: "fr", visits: 7 },
+    ]);
+
   const leavingThem: [
     what: string,
     change: () => Promise<void>,
@@ -117,10 +122,7 @@ describe("the stored counts of a rollup", () => {
   ][] = [
     [
       "a restore on their day",
-      () =>
-        GetEventRollup(PageDays, workspace).restore([
-          { start: daysAgo(5), page: "/old", country: "fr", visits: 7 },
-        ]),
+      restoreOnTheirDay,
       ["30 /a be 1 0 10", COUNTED[0], "5 /old fr 7 0 0", COUNTED[1]],
     ],
     [
@@ -142,13 +144,23 @@ describe("the stored counts of a rollup", () => {
   for (const [what, change, figures] of leavingThem) {
     it(`outlive ${what}`, async () => {
       await change();
-      await loseEventsBehindTheStore();
+      await loseEventsBehindTheStore(workspace);
 
       assert.deepEqual(await pageDays(), figures);
       mock.timers.tick(10 * MS_PER_MINUTE);
       assert.deepEqual(await pageDays(), figures);
     });
   }
+
+  it("give way to the events that go on arriving while a restore ends", async () => {
+    const visits = GetEventStream(Visit, workspace);
+    await visits.append([visit(5, "/a")]);
+    await restoreOnTheirDay();
+    assert.ok((await pageDays()).includes("5 /a be 2 0 20"));
+
+    await visits.append([visit(5, "/a")]);
+    assert.ok((await pageDays()).includes("5 /a be 3 0 30"));
+  });
 
   const reachingThem: [
     what: string,

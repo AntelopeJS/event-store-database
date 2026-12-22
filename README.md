@@ -142,8 +142,10 @@ The `aggregate` rows add up 22 calls: one for the 5 plain figures, and one for e
 Three changes make a read count stored days again:
 
 - An event arrives more than two and a half minutes after its hour ended. Every read counts the day of that event again, until about five minutes after the last such event.
-- A `purge` or a `rewrite` runs. The next read counts every day of that workspace again.
+- A `purge` runs, or a `rewrite` of a field that a rollup of the stream groups on, filters on or computes from. The next read counts every day of that workspace again.
 - You add a figure to the rollup. The next read counts every day again.
+
+A `restore`, the nightly purge and a `rewrite` of any other field leave the stored days as they are. So a member erased from a field that no rollup reads slows no read down.
 
 A read loads one row for each group and each hour or day of its range, so group on values that repeat. Once they are stored, 18,250 rows, which are 365 days of 50 routes, take 69 ms on PostgreSQL and 88 ms on MongoDB. A day whose rows take more than 4 MB as JSON, about 20,000 groups with 26 figures, is not stored, and every read counts it.
 

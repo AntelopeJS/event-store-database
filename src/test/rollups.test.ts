@@ -201,8 +201,10 @@ describe("figures of a member that a rewrite erases", () => {
     for (const delayMs of [0, 2, 5, 10, 20]) {
       await signInsOf(workspace).append([
         ...others.splice(0, 1000),
+        { at: daysAgo(50), member: NAME_NO_ID_CONTAINS },
         { at: daysAgo(12), member: NAME_NO_ID_CONTAINS },
       ]);
+      await ApplyEventRetention();
       mock.timers.tick(10 * MS_PER_MINUTE);
       const reading = memberDaysOf(workspace);
       await sleep(delayMs);
@@ -256,7 +258,7 @@ describe("retention applied by several instances", () => {
     mock.timers.reset();
   });
 
-  it("keeps each figure once when several apply it at the same moment", async () => {
+  it("keeps each figure once, at any moment, when several apply it at the same time", async () => {
     const days = Array.from({ length: 28 }, (_, index) => 49 - index);
     await signInsOf(workspace).append(
       days.map((day) => ({ at: daysAgo(day), member: "ada", ms: day })),
@@ -267,15 +269,23 @@ describe("retention applied by several instances", () => {
       await startWaitingInstance(workspace),
     ];
 
-    const ends = await Promise.all(instances.map((work) => work()));
-
-    assert.deepEqual(ends, [0, 0, 0]);
-    assert.equal(await signInsOf(workspace).count(), 1);
-    assert.deepEqual(await memberDaysOf(workspace), [
+    const all = [
       ...figures.slice(0, 3),
       ...days.map((day) => `${dayOf(day)} ada: 1, ${day}`),
       ...figures.slice(3),
-    ]);
+    ];
+
+    const working = new Set(instances);
+    const ends = Promise.all(
+      instances.map((work) => work().finally(() => working.delete(work))),
+    );
+    while (working.size > 0) {
+      assert.deepEqual(await memberDaysOf(workspace), all);
+    }
+
+    assert.deepEqual(await ends, [0, 0, 0]);
+    assert.equal(await signInsOf(workspace).count(), 1);
+    assert.deepEqual(await memberDaysOf(workspace), all);
   });
 
   for (const lastWrite of ["kept_rows insert", "sign_ins delete"]) {
