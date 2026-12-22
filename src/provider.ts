@@ -85,18 +85,22 @@ export function CreateProvider(
         ),
       ),
     purge: (selection) =>
-      schemas.withTable(selection, (source) =>
-        rollups.purge(source, selection, async () => {
-          const { table, definition } = source;
-          await SelectEvents(table, definition, selection).delete().run();
-        }),
+      schemas.withTable(selection, (declared) =>
+        rollups.withEveryRollup(declared, (source) =>
+          rollups.purge(source, selection, async () => {
+            const { table, definition } = source;
+            await SelectEvents(table, definition, selection).delete().run();
+          }),
+        ),
       ),
     rewrite: (selection, set) =>
-      schemas.withTable(selection, (source) =>
-        rollups.rewrite(source, selection, set, async () => {
-          const { table, definition } = source;
-          await SelectEvents(table, definition, selection).update(set).run();
-        }),
+      schemas.withTable(selection, (declared) =>
+        rollups.withEveryRollup(declared, (source) =>
+          rollups.rewrite(source, selection, set, async () => {
+            const { table, definition } = source;
+            await SelectEvents(table, definition, selection).update(set).run();
+          }),
+        ),
       ),
     listStreams: async () => streams.definitions(),
     listTenants: async (stream) => {

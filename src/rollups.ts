@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   type EventAggregateRow,
   type EventPartition,
@@ -48,7 +49,10 @@ function keptRowsOf(
   return new KeptRows(notes.table("kept_rows"), partition, rollup);
 }
 
-/** The rollups of the streams. A stream that never had one costs no query more. */
+/**
+ * The rollups of the streams. On a stream that never had one, only a purge, a
+ * rewrite and an expiry cost more queries.
+ */
 export class Rollups {
   private readonly changes: EventChanges;
 
@@ -97,10 +101,15 @@ export class Rollups {
       .run();
   }
 
-  /** Keeps the figures of the events before `to`, then deletes these events. */
+  /**
+   * Keeps the figures of the events before `to`, then deletes these events. It
+   * leaves them to a newer instance when that one keeps figures of them that this
+   * one does not know.
+   */
   async expire(source: EventSource, to: Date): Promise<void> {
     const expired = RangeOf({ to });
     if (!source.stored.rollups) {
+      if (await this.isOutdated(source)) return;
       await EventsIn(source, expired).delete().run();
       return;
     }
@@ -108,14 +117,35 @@ export class Rollups {
     await this.inTurn(source.partition, async (writing) => {
       for (;;) {
         const first = await FirstEventIn(source, expired);
-        if (first === undefined) return;
+        if (first === undefined || (await this.isOutdated(source))) return;
         const start = StartOf(first, DAY);
         const day = Overlap({ from: start, to: start + DAY }, expired);
-        await this.changes.whileChanging(source.partition, [start], () =>
-          this.expireDay(source, day, writing),
+        await this.changes.whileChangingKept(source.partition, [start], () =>
+          this.changes.whileChangingEvents(source.partition, start, () =>
+            this.expireDay(source, day, writing),
+          ),
         );
       }
     });
+  }
+
+  /**
+   * Runs a purge or a rewrite with the rollups that every instance has declared,
+   * those that this one does not know included. An instance that declares one
+   * meanwhile may have read the events before they changed, so the change then
+   * runs again.
+   */
+  async withEveryRollup(
+    source: EventSource,
+    change: (known: EventSource) => Promise<void>,
+  ): Promise<void> {
+    let stored = await this.storedNow(source);
+    for (;;) {
+      await change({ ...source, stored });
+      const storedSince = await this.storedNow(source);
+      if (isDeepStrictEqual(storedSince, stored)) return;
+      stored = storedSince;
+    }
   }
 
   /** Purges events, then the kept rows that the purge reaches. */
@@ -138,14 +168,20 @@ export class Rollups {
     });
   }
 
-  /** Rewrites events, then the kept rows that the rewrite reaches. */
+  /**
+   * Rewrites events, then the kept rows that the rewrite reaches. It leaves every
+   * stored figure as it is when no rollup reads a field of `set`.
+   */
   async rewrite(
     source: EventSource,
     selection: EventSelection,
     set: Readonly<Record<string, EventValue>>,
     rewriteEvents: () => Promise<void>,
   ): Promise<void> {
-    if (!source.stored.rollups) return rewriteEvents();
+    const isRead = Object.keys(source.stored.rollups ?? {}).some((name) =>
+      rollupOf(source, name).columns.some((field) => Object.hasOwn(set, field)),
+    );
+    if (!isRead) return rewriteEvents();
     await this.changeThenForgetCounted(source, async ({ notes, checkTurn }) => {
       await rewriteEvents();
       for (const change of KeptRowsRewritten(source.stored, selection, set)) {
@@ -177,7 +213,7 @@ export class Rollups {
     const starts = rows.map(({ start }) => start.getTime());
     await this.inTurn(partition, async ({ notes, checkTurn }) => {
       const epoch = await this.changes.epochOf(partition);
-      await this.changes.whileChanging(partition, starts, () =>
+      await this.changes.whileChangingKept(partition, starts, () =>
         keptRowsOf(notes, source, rollup).replace(
           rows.map((row) => rollup.unnamed(row)),
           epoch,
@@ -199,7 +235,7 @@ export class Rollups {
       await this.inTurn(partition, async ({ checkTurn }) => {
         const rows = await kept.find(selection);
         const starts = rows.map(({ start }) => start.getTime());
-        await this.changes.whileChanging(partition, starts, () =>
+        await this.changes.whileChangingKept(partition, starts, () =>
           kept.delete(rows, checkTurn),
         );
       });
@@ -212,6 +248,29 @@ export class Rollups {
     )
       .delete()
       .run();
+  }
+
+  private async storedNow({
+    definition,
+    stored,
+  }: EventSource): Promise<EventStreamSchema> {
+    const streams = (await this.open()).table("streams");
+    return (await streams.get(definition.name).run())?.schema ?? stored;
+  }
+
+  /**
+   * Whether a rollup, or a figure of one, was declared since this instance read
+   * the stored declarations. One that nobody declares any more was there already.
+   */
+  private async isOutdated(source: EventSource): Promise<boolean> {
+    const known = new Map(Object.entries(source.stored.rollups ?? {}));
+    const { rollups = {} } = await this.storedNow(source);
+    return Object.entries(rollups).some(([name, { figures }]) => {
+      const knownFigures = known.get(name)?.figures ?? {};
+      return Object.keys(figures).some(
+        (figure) => !Object.hasOwn(knownFigures, figure),
+      );
+    });
   }
 
   private async expireDay(
