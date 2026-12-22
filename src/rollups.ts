@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   type EventAggregateRow,
   type EventPartition,
@@ -48,7 +49,10 @@ function keptRowsOf(
   return new KeptRows(notes.table("kept_rows"), partition, rollup);
 }
 
-/** The rollups of the streams. A stream that never had one costs no query more. */
+/**
+ * The rollups of the streams. On a stream that never had one, only a purge and a
+ * rewrite cost more queries.
+ */
 export class Rollups {
   private readonly changes: EventChanges;
 
@@ -118,6 +122,30 @@ export class Rollups {
         );
       }
     });
+  }
+
+  /**
+   * Runs a purge or a rewrite with the rollups that every instance has declared,
+   * those that this one does not know included. An instance that declares one
+   * meanwhile may have read the events before they changed, so the change then
+   * runs again.
+   */
+  async withEveryRollup(
+    source: EventSource,
+    change: (known: EventSource) => Promise<void>,
+  ): Promise<void> {
+    const streams = (await this.open()).table("streams");
+    const readStored = async () => {
+      const known = await streams.get(source.definition.name).run();
+      return known?.schema ?? source.stored;
+    };
+    let stored = await readStored();
+    for (;;) {
+      await change({ ...source, stored });
+      const storedSince = await readStored();
+      if (isDeepStrictEqual(storedSince, stored)) return;
+      stored = storedSince;
+    }
   }
 
   /** Purges events, then the kept rows that the purge reaches. */

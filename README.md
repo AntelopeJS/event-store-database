@@ -123,7 +123,7 @@ On MongoDB, a page sorted by another field reads every event that matches: 315 m
 
 ## Rollups
 
-A stream can declare [rollups](https://interfaces.antelopejs.com/docs/event-store): figures for each hour or day, which stay when the events go. A stream without a rollup runs the same queries as before.
+A stream can declare [rollups](https://interfaces.antelopejs.com/docs/event-store): figures for each hour or day, which stay when the events go. On a stream without a rollup, only a `purge` and a `rewrite` cost more: each reads the declarations stored for the stream twice, one row by its id.
 
 ### What a read costs
 
