@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+  merge_group:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      nightly:
+        description: Run the nightly tier, with the Windows jobs and Stress
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: AntelopeJS/.github/.github/workflows/ci-node.yml@v2
+    with:
+      node-versions: "[22, 24]"
+      docs-files: |
+        README.md
+      renovate-sync: false
+      test-job: true
+      setup-commands: |
+        if [[ "$RUNNER_OS" == Windows ]]; then
+          pg_bin=$(cygpath -u "$PGBIN")
+          pg_data="$RUNNER_TEMP/pgdata"
+          printf root > "$RUNNER_TEMP/pgpass"
+          "$pg_bin/initdb" -D "$pg_data" -U postgres -A scram-sha-256 --pwfile="$RUNNER_TEMP/pgpass" -E UTF8 --locale=C > /dev/null
+          "$pg_bin/pg_ctl" start -D "$pg_data" -w -s -l "$RUNNER_TEMP/postgres.log" -o "-c fsync=off" || { cat "$RUNNER_TEMP/postgres.log"; exit 1; }
+          PGPASSWORD=root "$pg_bin/createdb" -U postgres antelopejs_test
+          echo "PG_TEST_URL=postgres://postgres:root@localhost:5432/antelopejs_test" >> "$GITHUB_ENV"
+        fi
+      affected-tests: true
+      nightly: ${{ inputs.nightly == true }}
+    permissions:
+      contents: read
+  renovate-sync:
+    if: >-
+      github.event_name == 'pull_request' && startsWith(github.head_ref, 'renovate/') && github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: write
+    uses: AntelopeJS/.github/.github/workflows/ci-renovate-sync.yml@v2
+    secrets:
+      RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+  verdict:
+    needs: [ci, renovate-sync]
+    if: ${{ !cancelled() }}
+    permissions: {}
+    uses: AntelopeJS/.github/.github/workflows/ci-verdict.yml@v2
+    with:
+      needs: ${{ toJSON(needs) }}
+      required: '["ci"]'
