@@ -28,8 +28,7 @@ import { Rollup } from "./rollup-rows";
 import { DAY, Overlap, RangeOf, StartOf, type TimeRange } from "./time-range";
 import { InTurn } from "./turns";
 
-/** What a call that writes kept rows works with, once it is its turn. */
-interface Writing {
+interface WritingTurn {
   notes: Notes;
   checkTurn: CheckTurn;
 }
@@ -125,7 +124,7 @@ export class Rollups {
     purgeEvents: () => Promise<void>,
   ): Promise<void> {
     if (!source.stored.rollups) return purgeEvents();
-    await this.whileChangingAny(source, async ({ notes, checkTurn }) => {
+    await this.changeThenForgetCounted(source, async ({ notes, checkTurn }) => {
       await purgeEvents();
       for (const reached of KeptRowsPurged(source.stored, selection)) {
         const kept = keptRowsOf(
@@ -146,7 +145,7 @@ export class Rollups {
     rewriteEvents: () => Promise<void>,
   ): Promise<void> {
     if (!source.stored.rollups) return rewriteEvents();
-    await this.whileChangingAny(source, async ({ notes, checkTurn }) => {
+    await this.changeThenForgetCounted(source, async ({ notes, checkTurn }) => {
       await rewriteEvents();
       for (const change of KeptRowsRewritten(source.stored, selection, set)) {
         const { rollup } = change.selection;
@@ -217,7 +216,7 @@ export class Rollups {
   private async expireDay(
     source: EventSource,
     day: TimeRange,
-    { notes, checkTurn }: Writing,
+    { notes, checkTurn }: WritingTurn,
   ): Promise<void> {
     const { partition, table, definition } = source;
     const counting = Object.keys(definition.rollups ?? {}).map((name) => {
@@ -245,7 +244,7 @@ export class Rollups {
 
   private async inTurn(
     partition: EventPartition,
-    work: (writing: Writing) => Promise<void>,
+    work: (writing: WritingTurn) => Promise<void>,
   ): Promise<void> {
     const notes = await this.open();
     await InTurn(notes.table("purges"), PartitionKey(partition), (checkTurn) =>
@@ -253,10 +252,9 @@ export class Rollups {
     );
   }
 
-  /** Runs a change that can reach any day, and forgets what was counted before: it may name what is erased. */
-  private async whileChangingAny(
+  private async changeThenForgetCounted(
     { partition }: EventSource,
-    work: (writing: Writing) => Promise<void>,
+    work: (writing: WritingTurn) => Promise<void>,
   ): Promise<void> {
     await this.inTurn(partition, (writing) =>
       this.changes.whileChangingAny(partition, async () => {

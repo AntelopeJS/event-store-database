@@ -28,6 +28,10 @@ export function PartitionKey(
   return JSON.stringify([stream, tenantId ?? null, ...part]);
 }
 
+function daysAgo(days: number): Date {
+  return new Date(Date.now() - days * DAY);
+}
+
 function partitionOf(stream: string, tenant: string): EventPartition {
   return tenant === "" ? { stream } : { stream, tenantId: tenant };
 }
@@ -52,20 +56,17 @@ export class EventChanges {
 
   constructor(private readonly open: () => Promise<Notes>) {}
 
-  /**
-   * Runs an append. The figures of the current hour are never stored, so its
-   * events cost no other write. The days of later ones are written down, once in
-   * a while when they follow each other.
-   */
+  /** Runs an append. The events of the current hour cost no other write. */
   async whileAppending<Result>(
     partition: EventPartition,
     times: readonly number[],
     work: () => Promise<Result>,
   ): Promise<Result> {
     return this.during(() => {
-      const ended = Date.now() - WRITTEN_AGAIN_AFTER_MS;
-      const late = times.filter((time) => StartOf(time, HOUR) + HOUR < ended);
-      return this.writeDays(partition, late);
+      const now = Date.now();
+      const mayBeCounted = (time: number) =>
+        StartOf(time, HOUR) + HOUR + WRITTEN_AGAIN_AFTER_MS < now;
+      return this.writeDays(partition, times.filter(mayBeCounted));
     }, work);
   }
 
@@ -150,41 +151,43 @@ export class EventChanges {
     if (stale.length > 0) await spans.getAll(stale).delete().run();
   }
 
-  /**
-   * Deletes what is left of older changes, once a night:
-   *
-   * - The figures that an instance stored after a purge or a rewrite had begun,
-   *   when it died before it could delete them.
-   * - The changes of days made over a day ago, or there would be one more for each
-   *   day that expires. What was counted before a change goes first, so nothing is
-   *   left that would pass for right without it.
-   */
+  /** Deletes what older changes leave behind. Call it once a night. */
   async forgetOld(): Promise<void> {
-    const notes = await this.open();
-    const changes = notes.table("event_changes");
-    const since = (days: number) => new Date(Date.now() - days * DAY);
-    const recent = changes.filter((change) =>
-      change.key("underWayUntil").ge(since(SWEPT_FOR_DAYS)),
-    );
+    await this.deleteFiguresOfDeadReads();
+    await this.deleteChangesOfPastDays();
+  }
+
+  private async deleteFiguresOfDeadReads(): Promise<void> {
+    const recent = (await this.open())
+      .table("event_changes")
+      .filter((change) =>
+        change.key("underWayUntil").ge(daysAgo(SWEPT_FOR_DAYS)),
+      );
     for (const { stream, tenant, day } of await recent.run()) {
       if (day) continue;
       await this.forgetStale(partitionOf(stream, tenant), RangeOf());
     }
-    const old = changes.filter((change) =>
-      change
-        .key("underWayUntil")
-        .lt(since(1))
-        .and(change.key("day").ge(EARLIEST)),
-    );
+  }
+
+  private async deleteChangesOfPastDays(): Promise<void> {
+    const notes = await this.open();
+    const old = notes
+      .table("event_changes")
+      .filter((change) =>
+        change
+          .key("underWayUntil")
+          .lt(daysAgo(1))
+          .and(change.key("day").ge(EARLIEST)),
+      );
     for (const { _id, stream, tenant, day } of await old.run()) {
       if (!day) continue;
       const from = day.getTime();
-      await NotesIn(notes.table("counted_spans"), partitionOf(stream, tenant), {
-        from,
-        to: from + DAY,
-      })
-        .delete()
-        .run();
+      const countedBefore = NotesIn(
+        notes.table("counted_spans"),
+        partitionOf(stream, tenant),
+        { from, to: from + DAY },
+      );
+      await countedBefore.delete().run();
       await old
         .filter((change) => change.key("_id").eq(_id))
         .delete()
@@ -204,7 +207,6 @@ export class EventChanges {
     }
   }
 
-  /** The days go in order, so two instances never wait for each other. */
   private async writeDays(
     partition: EventPartition,
     times: readonly number[],
@@ -212,15 +214,15 @@ export class EventChanges {
     const now = Date.now();
     const isRecent = (at = 0) => at + WRITTEN_AGAIN_AFTER_MS > now;
     const keyOf = (day: number) => PartitionKey(partition, day);
-    const days = [...new Set(times.map((time) => StartOf(time, DAY)))]
+    const inLockOrder = [...new Set(times.map((time) => StartOf(time, DAY)))]
       .filter((day) => !isRecent(this.written.get(keyOf(day))))
       .sort((left, right) => left - right);
-    if (days.length === 0) return;
-    await this.write(partition, days);
+    if (inLockOrder.length === 0) return;
+    await this.write(partition, inLockOrder);
     for (const [key, at] of this.written) {
       if (!isRecent(at)) this.written.delete(key);
     }
-    for (const day of days) this.written.set(keyOf(day), now);
+    for (const day of inLockOrder) this.written.set(keyOf(day), now);
   }
 
   private async write(

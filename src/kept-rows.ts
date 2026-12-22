@@ -63,7 +63,10 @@ export class KeptRows {
     return first?.start.getTime();
   }
 
-  /** The counted rows of a range, with the kept rows in the place of those they replace. */
+  /**
+   * The rows of a range, counted first: an event goes only once its row is kept.
+   * A kept row takes the place of the counted one of its bucket and groups.
+   */
   async over(counted: RollupRows, range: TimeRange): Promise<RollupRow[]> {
     if (range.from >= range.to) return [];
     const kept = this.gathered(await this.in(range).run());
@@ -176,11 +179,6 @@ export class KeptRows {
     return this.rollup.gathered(rows.map((row) => this.rollup.unnamed(row)));
   }
 
-  /**
-   * Two instances that store the same row store it once, under this id. A renamed
-   * row keeps the id of an epoch that is over, which tells nothing of the groups
-   * it had.
-   */
   private idOf(row: RollupRow, epoch: string): string {
     return createHash("sha256")
       .update(JSON.stringify([epoch, this.rollup.name, RowKey(row)]))

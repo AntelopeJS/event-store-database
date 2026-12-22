@@ -29,7 +29,6 @@ const MemberDays = RegisterEventRollup(SignIn, "member_days", {
 export const signInsOf = (workspace: string) =>
   GetEventStream(SignIn, workspace);
 
-/** The figures of each day and member, as `<start> <member>: <sign-ins>, <average>`. */
 export async function memberDaysOf(workspace: string): Promise<string[]> {
   const rows = await GetEventRollup(MemberDays, workspace).read();
   return rows.map(

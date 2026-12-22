@@ -15,15 +15,13 @@ import { memberDaysOf, signInsOf } from "./helpers/sign-ins";
 const MS_PER_MINUTE = 60_000;
 const MS_PER_DAY = 86_400_000;
 
-/** No id can contain it: none has a space. */
-const ERASED = "Ada Lovelace";
+const NAME_NO_ID_CONTAINS = "Ada Lovelace";
 const OTHER_INSTANCE = path.resolve("dist/test/helpers/other-instance.js");
 
 const daysAgo = (days: number) => new Date(Date.now() - days * MS_PER_DAY);
 const dayOf = (days: number) => daysAgo(days).toISOString().slice(0, 10);
 
-/** Starts another instance. Call what it answers to let it work until it ends. */
-async function startInstance(
+async function startWaitingInstance(
   workspace: string,
   options: Record<string, string> = {},
 ): Promise<() => Promise<string | number>> {
@@ -126,7 +124,7 @@ describe("figures kept from one read to the next", () => {
   it("are counted again after an instance that died on its append", async () => {
     await readOnceChangesAreOver(workspace);
 
-    const work = await startInstance(workspace, {
+    const work = await startWaitingInstance(workspace, {
       MEMBER: "eve",
       SIGNED_IN_AT: daysAgo(5).toISOString(),
       LAST_WRITE: "sign_ins insert",
@@ -161,8 +159,8 @@ describe("figures of a member that a rewrite erases", () => {
     workspace = randomUUID();
     mock.timers.enable({ apis: ["Date"], now: Date.now() });
     await signInsOf(workspace).append([
-      { at: daysAgo(50), member: ERASED },
-      { at: daysAgo(6), member: ERASED },
+      { at: daysAgo(50), member: NAME_NO_ID_CONTAINS },
+      { at: daysAgo(6), member: NAME_NO_ID_CONTAINS },
     ]);
     await ApplyEventRetention();
     await readOnceChangesAreOver(workspace);
@@ -174,7 +172,7 @@ describe("figures of a member that a rewrite erases", () => {
 
   async function erase(): Promise<void> {
     await signInsOf(workspace).rewrite({
-      filter: [{ field: "member", op: "eq", value: ERASED }],
+      filter: [{ field: "member", op: "eq", value: NAME_NO_ID_CONTAINS }],
       set: { member: "nobody" },
     });
   }
@@ -184,7 +182,10 @@ describe("figures of a member that a rewrite erases", () => {
       await notesOn(workspace, "kept_rows"),
       await notesOn(workspace, "counted_spans"),
     ]);
-    assert.ok(rows.includes("nobody") && !rows.includes(ERASED), rows);
+    assert.ok(
+      rows.includes("nobody") && !rows.includes(NAME_NO_ID_CONTAINS),
+      rows,
+    );
   }
 
   it("keep no trace of the name", async () => {
@@ -200,7 +201,7 @@ describe("figures of a member that a rewrite erases", () => {
     for (const delayMs of [0, 2, 5, 10, 20]) {
       await signInsOf(workspace).append([
         ...others.splice(0, 1000),
-        { at: daysAgo(12), member: ERASED },
+        { at: daysAgo(12), member: NAME_NO_ID_CONTAINS },
       ]);
       mock.timers.tick(10 * MS_PER_MINUTE);
       const reading = memberDaysOf(workspace);
@@ -212,7 +213,9 @@ describe("figures of a member that a rewrite erases", () => {
   });
 
   it("keep no trace of it the night after a read that died meanwhile", async () => {
-    await signInsOf(workspace).append([{ at: daysAgo(0), member: ERASED }]);
+    await signInsOf(workspace).append([
+      { at: daysAgo(0), member: NAME_NO_ID_CONTAINS },
+    ]);
     mock.timers.tick(2 * MS_PER_DAY);
     await readOnceChangesAreOver(workspace);
     const notes = await Bookkeeping()();
@@ -259,9 +262,9 @@ describe("retention applied by several instances", () => {
       days.map((day) => ({ at: daysAgo(day), member: "ada", ms: day })),
     );
     const instances = [
-      await startInstance(workspace),
-      await startInstance(workspace),
-      await startInstance(workspace),
+      await startWaitingInstance(workspace),
+      await startWaitingInstance(workspace),
+      await startWaitingInstance(workspace),
     ];
 
     const ends = await Promise.all(instances.map((work) => work()));
@@ -277,7 +280,9 @@ describe("retention applied by several instances", () => {
 
   for (const lastWrite of ["kept_rows insert", "sign_ins delete"]) {
     it(`goes on after an instance that died on its ${lastWrite}`, async () => {
-      const work = await startInstance(workspace, { LAST_WRITE: lastWrite });
+      const work = await startWaitingInstance(workspace, {
+        LAST_WRITE: lastWrite,
+      });
       assert.equal(await work(), "SIGKILL");
       assert.ok((await signInsOf(workspace).count()) > 1);
       assert.deepEqual(await memberDaysOf(workspace), figures);

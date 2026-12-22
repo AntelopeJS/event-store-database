@@ -27,24 +27,13 @@ import {
 } from "./time-range";
 
 type StateOf = (day: number) => DayState;
-/** Rows by the start of their hour or day. */
-type Spans = Map<number, RollupRow[]>;
+type RowsByStart = Map<number, RollupRow[]>;
 
 const LONGEST_STORED_MS = 3660 * DAY;
 const LONGEST_ROWS = 4_000_000;
 const SPANS_PER_INSERT = 10;
 
-/**
- * One read of a rollup.
- *
- * It takes the rows of each day that ended from `counted_spans`, and what each
- * ended hour adds to the current day, when nothing has changed since they were
- * counted. It counts the others and stores them for the next read. The events of
- * the current hour are counted each time.
- *
- * An event is deleted only once its row is kept, so a reading that takes the
- * state of the days first, then the events, then the kept rows, misses none.
- */
+/** One read of a rollup. It counts only the events that no read before it counted. */
 export class RollupReading {
   private readonly spans;
   private readonly kept;
@@ -85,10 +74,10 @@ export class RollupReading {
       ...StartsIn(ended, DAY),
       today,
     ]);
-    const days = await this.stored(ended, DAY, stateOf, (starts) =>
+    const days = await this.storedOrCounted(ended, DAY, stateOf, (starts) =>
       this.countDays(starts),
     );
-    const hours = await this.stored(
+    const hours = await this.storedOrCounted(
       Overlap(current, { from: today, to: thisHour }),
       HOUR,
       stateOf,
@@ -113,8 +102,8 @@ export class RollupReading {
     return rows;
   }
 
-  private async countDays(days: readonly number[]): Promise<Spans> {
-    const spans: Spans = new Map(days.map((day) => [day, []]));
+  private async countDays(days: readonly number[]): Promise<RowsByStart> {
+    const spans: RowsByStart = new Map(days.map((day) => [day, []]));
     for (const range of JoinedDays(days)) {
       const rows = await this.kept.over(await this.count(range), range);
       for (const row of rows) spans.get(StartOf(row.start, DAY))?.push(row);
@@ -122,20 +111,19 @@ export class RollupReading {
     return spans;
   }
 
-  private async countHours(hours: readonly number[]): Promise<Spans> {
-    const spans: Spans = new Map();
+  private async countHours(hours: readonly number[]): Promise<RowsByStart> {
+    const spans: RowsByStart = new Map();
     for (const from of hours) {
       spans.set(from, [...(await this.count({ from, to: from + HOUR }))]);
     }
     return spans;
   }
 
-  /** The rows of the hours or the days of a range: those stored, and the others counted now. */
-  private async stored(
+  private async storedOrCounted(
     range: TimeRange,
     lengthMs: number,
     stateOf: StateOf,
-    count: (starts: readonly number[]) => Promise<Spans>,
+    count: (starts: readonly number[]) => Promise<RowsByStart>,
   ): Promise<RollupRow[]> {
     const starts = StartsIn(range, lengthMs);
     if (starts.length === 0) return [];
@@ -167,12 +155,8 @@ export class RollupReading {
     return span.basis === basis ? RowsFrom(span.rows) : undefined;
   }
 
-  /**
-   * Stores what was counted, then deletes what this leaves behind: rows that a
-   * change has made wrong meanwhile, and the hours of the days that ended.
-   */
   private async store(
-    counted: Spans,
+    counted: RowsByStart,
     lengthMs: number,
     stateOf: StateOf,
   ): Promise<void> {
@@ -197,17 +181,27 @@ export class RollupReading {
     for (const chunk of ChunksOf(spans, SPANS_PER_INSERT)) {
       await this.spans.insert(chunk, { conflict: "replace" }).run();
     }
-    const starts = [...counted.keys()];
+    await this.deleteReplaced([...counted.keys()], lengthMs);
+  }
+
+  private async deleteReplaced(
+    starts: readonly number[],
+    lengthMs: number,
+  ): Promise<void> {
+    const { partition } = this.source;
     const range = {
       from: Math.min(...starts),
       to: Math.max(...starts) + lengthMs,
     };
     await this.changes.forgetStale(partition, range);
     if (lengthMs !== DAY) return;
-    await NotesIn(this.spans, partition, range, this.rollup.name)
-      .filter((span) => span.key("lengthMs").eq(HOUR))
-      .delete()
-      .run();
+    const hoursOfEndedDays = NotesIn(
+      this.spans,
+      partition,
+      range,
+      this.rollup.name,
+    ).filter((span) => span.key("lengthMs").eq(HOUR));
+    await hoursOfEndedDays.delete().run();
   }
 
   private idOf(start: number, lengthMs: number): string {

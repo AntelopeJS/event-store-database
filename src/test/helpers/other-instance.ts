@@ -6,10 +6,6 @@ import { construct } from "../../index";
 import { signInsOf } from "./sign-ins";
 import { testDatabase } from "./test-database";
 
-/**
- * Another instance of the project, in a process of its own. Once it is told to,
- * it signs a member in when it is given one, then applies the retentions.
- */
 async function runInstance({
   EVENT_STORE_TEST_URL: url = "",
   WORKSPACE: workspace = "",
