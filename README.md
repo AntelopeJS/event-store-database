@@ -133,13 +133,13 @@ The first read makes the database count the events. It stores the rows of each d
 | --------------------------------- | ---------- | -------- |
 | `aggregate`, per route            | 265 ms     | 1,515 ms |
 | `aggregate`, per day              | 2,782 ms   | 4,531 ms |
-| Rollup, per route, the first read | 453 ms     | 2,146 ms |
+| Rollup, per route, the first read | 541 ms     | 2,324 ms |
 | Rollup, per route, the next reads | 46 ms      | 41 ms    |
 | Rollup, per day, the next reads   | 36 ms      | 36 ms    |
 
 The `aggregate` rows add up 22 calls: one for the 5 plain figures, and one for each of the 21 conditional counts. On PostgreSQL, the 5 plain figures alone take 37 ms per route, as long as a rollup takes. There, declare a rollup for conditional counts, for figures per day, or to keep figures longer than events.
 
-On 2 million events in 30 days, with 25 figures, the first read takes 1.8 s on PostgreSQL.
+On 2 million events in 30 days, with 25 figures, the first read takes 1.7 s on PostgreSQL.
 
 Three changes make a read count stored days again:
 
