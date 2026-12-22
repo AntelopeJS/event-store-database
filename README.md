@@ -123,7 +123,7 @@ On MongoDB, a page sorted by another field reads every event that matches: 315 m
 
 ## Rollups
 
-A stream can declare [rollups](https://interfaces.antelopejs.com/docs/event-store): figures for each hour or day, which stay when the events go. On a stream without a rollup, only a `purge` and a `rewrite` cost more: each reads the declarations stored for the stream twice, one row by its id.
+A stream can declare [rollups](https://interfaces.antelopejs.com/docs/event-store): figures for each hour or day, which stay when the events go. On a stream without a rollup, only a `purge`, a `rewrite` and the nightly purge cost more. They read the declarations stored for the stream, one row by its id: the first two twice, the nightly purge once per workspace.
 
 ### What a read costs
 
@@ -148,6 +148,14 @@ Three changes make a read count stored days again:
 A `restore`, and a `rewrite` of any other field, leave the counts of the stored days as they are. So erasing a member from a field that no rollup reads slows no read down.
 
 A read loads one row for each group and each hour or day of its range, so group on values that repeat. Once they are stored, 18,250 rows, which are 365 days of 50 routes, take 69 ms on PostgreSQL and 88 ms on MongoDB. A day whose rows take more than 4 MB as JSON, about 20,000 groups with 26 figures, is not stored, and every read counts it.
+
+### While a deploy adds a rollup
+
+In a rolling deploy, instances of the previous version go on running after a new one has declared a rollup, or a figure of one. A `purge` and a `rewrite` reach the new rollup whichever instance runs them.
+
+The nightly purge of a previous instance leaves the events of that stream alone, because it would delete them without keeping the new figures. **Events can then stay past their retention**, until a night when an instance of the new version runs the purge.
+
+One case leaves a stored count too low. An instance of the previous version, which knew no rollup of the stream, appends an event more than five minutes after its hour ended, and the new rollup has already counted that hour or that day. To repair the count, call `purge({ to: new Date(0) })` on the stream from an instance of the new version. It matches no event, and the next read counts every day of that workspace again.
 
 ### What an append costs
 

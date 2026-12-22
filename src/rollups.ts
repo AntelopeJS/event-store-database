@@ -50,8 +50,8 @@ function keptRowsOf(
 }
 
 /**
- * The rollups of the streams. On a stream that never had one, only a purge and a
- * rewrite cost more queries.
+ * The rollups of the streams. On a stream that never had one, only a purge, a
+ * rewrite and an expiry cost more queries.
  */
 export class Rollups {
   private readonly changes: EventChanges;
@@ -101,10 +101,15 @@ export class Rollups {
       .run();
   }
 
-  /** Keeps the figures of the events before `to`, then deletes these events. */
+  /**
+   * Keeps the figures of the events before `to`, then deletes these events. It
+   * leaves them to a newer instance when that one keeps figures of them that this
+   * one does not know.
+   */
   async expire(source: EventSource, to: Date): Promise<void> {
     const expired = RangeOf({ to });
     if (!source.stored.rollups) {
+      if (await this.isOutdated(source)) return;
       await EventsIn(source, expired).delete().run();
       return;
     }
@@ -112,7 +117,7 @@ export class Rollups {
     await this.inTurn(source.partition, async (writing) => {
       for (;;) {
         const first = await FirstEventIn(source, expired);
-        if (first === undefined) return;
+        if (first === undefined || (await this.isOutdated(source))) return;
         const start = StartOf(first, DAY);
         const day = Overlap({ from: start, to: start + DAY }, expired);
         await this.changes.whileChangingKept(source.partition, [start], () =>
@@ -134,15 +139,10 @@ export class Rollups {
     source: EventSource,
     change: (known: EventSource) => Promise<void>,
   ): Promise<void> {
-    const streams = (await this.open()).table("streams");
-    const readStored = async () => {
-      const known = await streams.get(source.definition.name).run();
-      return known?.schema ?? source.stored;
-    };
-    let stored = await readStored();
+    let stored = await this.storedNow(source);
     for (;;) {
       await change({ ...source, stored });
-      const storedSince = await readStored();
+      const storedSince = await this.storedNow(source);
       if (isDeepStrictEqual(storedSince, stored)) return;
       stored = storedSince;
     }
@@ -248,6 +248,29 @@ export class Rollups {
     )
       .delete()
       .run();
+  }
+
+  private async storedNow({
+    definition,
+    stored,
+  }: EventSource): Promise<EventStreamSchema> {
+    const streams = (await this.open()).table("streams");
+    return (await streams.get(definition.name).run())?.schema ?? stored;
+  }
+
+  /**
+   * Whether a rollup, or a figure of one, was declared since this instance read
+   * the stored declarations. One that nobody declares any more was there already.
+   */
+  private async isOutdated(source: EventSource): Promise<boolean> {
+    const known = new Map(Object.entries(source.stored.rollups ?? {}));
+    const { rollups = {} } = await this.storedNow(source);
+    return Object.entries(rollups).some(([name, { figures }]) => {
+      const knownFigures = known.get(name)?.figures ?? {};
+      return Object.keys(figures).some(
+        (figure) => !Object.hasOwn(knownFigures, figure),
+      );
+    });
   }
 
   private async expireDay(
