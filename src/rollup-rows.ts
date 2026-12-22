@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import type {
   EventAggregateRow,
   EventAverage,
-  EventCondition,
   EventFigureSchema,
   EventRollupRequest,
   EventRollupSchema,
@@ -15,6 +14,7 @@ import type {
 import type { EventRow } from "./event-table";
 import {
   Compare,
+  FieldConditionsIn,
   IsNumber,
   IsPlainValue,
   PlainOf,
@@ -103,15 +103,9 @@ function datedIf<Value extends EventScalar | PlainFigure>(
   return isDate && IsNumber(value) ? new Date(value) : value;
 }
 
-function fieldsIn(condition: EventCondition): string[] {
-  if ("any" in condition) return condition.any.flatMap(fieldsIn);
-  if ("all" in condition) return condition.all.flatMap(fieldsIn);
-  return [condition.field];
-}
-
 function pathsOf(figure: EventFigureSchema): string[] {
   return figure.op === "count"
-    ? (figure.where ?? []).flatMap(fieldsIn)
+    ? (figure.where ?? []).flatMap(FieldConditionsIn).map(({ field }) => field)
     : [figure.path];
 }
 
@@ -198,7 +192,6 @@ export class Rollup {
   readonly columns: readonly string[];
   /** Differs between two declarations whose rows differ. */
   readonly signature: string;
-  private readonly everyMs: number;
   private readonly timeOf: Reader<EventRow>;
   private readonly groups: readonly Group[];
   private readonly figures: readonly Figure[];
@@ -206,8 +199,9 @@ export class Rollup {
   constructor(
     { timeField, fields }: EventStreamSchema,
     readonly name: string,
-    { everyMs, groups, figures }: EventRollupSchema,
+    readonly schema: EventRollupSchema,
   ) {
+    const { everyMs, groups, figures } = schema;
     const isDate = (path: string) =>
       Object.hasOwn(fields, path) && fields[path].type === "date";
     this.columns = [
@@ -217,7 +211,6 @@ export class Rollup {
     this.signature = createHash("sha256")
       .update(JSON.stringify([everyMs, groups, figures]))
       .digest("base64url");
-    this.everyMs = everyMs;
     this.timeOf = ReaderAt(timeField);
     this.groups = Object.entries(groups).map(([group, path]) => ({
       name: group,
@@ -240,9 +233,10 @@ export class Rollup {
 
   /** The row that one event gives alone. */
   rowOf(event: EventRow): RollupRow {
+    const { everyMs } = this.schema;
     const time = Number(this.timeOf(event));
     return {
-      start: Math.floor(time / this.everyMs) * this.everyMs,
+      start: Math.floor(time / everyMs) * everyMs,
       groups: this.groups.map(({ read }) => read(event)),
       figures: this.figures.map(({ read }) => read(event)),
     };

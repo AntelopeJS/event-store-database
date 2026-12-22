@@ -29,7 +29,7 @@ function isDate({ fields }: EventStreamSchema, path: string): boolean {
   return Object.hasOwn(fields, path) && fields[path].type === "date";
 }
 
-function epochOf(value: ValueProxy<EpochOrScalar>): ValueProxy<number> {
+export function EpochOf(value: ValueProxy<EpochOrScalar>): ValueProxy<number> {
   return value.cast<Date>().epoch().mul(MS_PER_SECOND).round();
 }
 
@@ -38,7 +38,7 @@ function readingOf(
   schema: EventStreamSchema,
   path: string,
 ): ValueProxy<EpochOrScalar> {
-  return isDate(schema, path) ? epochOf(value).cast<EpochOrScalar>() : value;
+  return isDate(schema, path) ? EpochOf(value).cast<EpochOrScalar>() : value;
 }
 
 function readingAt(
@@ -55,7 +55,7 @@ function groupOf(
   group: EventGroupRequest,
 ): ValueProxy<EpochOrScalar> {
   if ("path" in group) return readingAt(row, schema, group.path);
-  return epochOf(ValueAt(row, schema.timeField))
+  return EpochOf(ValueAt(row, schema.timeField))
     .sub(group.origin.getTime())
     .div(group.everyMs)
     .floor()

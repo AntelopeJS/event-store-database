@@ -10,7 +10,7 @@ import { IsContainer } from "./stored-event";
 export type PlainValue = string | number | boolean | null;
 
 export type Reader<Row> = (row: Row) => PlainValue;
-type FieldCondition = Extract<EventCondition, { op: string }>;
+export type FieldCondition = Extract<EventCondition, { op: string }>;
 
 function isText(value: PlainValue): value is string {
   return typeof value === "string";
@@ -100,6 +100,12 @@ function metBy(condition: FieldCondition): (value: PlainValue) => boolean {
       return (value) => !contains(value);
     }
   }
+}
+
+export function FieldConditionsIn(condition: EventCondition): FieldCondition[] {
+  if ("any" in condition) return condition.any.flatMap(FieldConditionsIn);
+  if ("all" in condition) return condition.all.flatMap(FieldConditionsIn);
+  return [condition];
 }
 
 /** Whether a row meets a condition, with the answers `Meets` gives in a query. */
