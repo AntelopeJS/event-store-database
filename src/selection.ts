@@ -102,7 +102,7 @@ export async function ReadPage(
     const read = await (
       columns ? rows.pluck(...columns).cast<EventRow>() : rows
     ).run();
-    found.push(...read);
+    for (const row of read) found.push(row);
     if (found.length === limit) break;
     if (read.length > 0) toSkip = 0;
     else if (toSkip > 0) toSkip -= await selected.count().run();
