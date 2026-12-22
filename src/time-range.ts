@@ -41,6 +41,17 @@ export function BoundsOf({ from, to }: TimeRange): { from: Date; to?: Date } {
     : { from: new Date(from) };
 }
 
+/** Joins the days that follow each other. */
+export function JoinedDays(days: readonly number[]): TimeRange[] {
+  const ranges: TimeRange[] = [];
+  for (const day of days) {
+    const last = ranges.at(-1);
+    if (last?.to === day) last.to = day + DAY;
+    else ranges.push({ from: day, to: day + DAY });
+  }
+  return ranges;
+}
+
 /** The starts of the hours or the days of a range. */
 export function StartsIn({ from, to }: TimeRange, length: number): number[] {
   const count = Math.max(0, Math.ceil((to - from) / length));

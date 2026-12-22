@@ -4,7 +4,7 @@ import type { EventPartition } from "@antelopejs/interface-event-store";
 import { EARLIEST } from "./conditions";
 import { type EventChange, type Notes, NotesIn } from "./bookkeeping";
 import { Meanwhile } from "./meanwhile";
-import { DAY, HOUR, StartOf } from "./time-range";
+import { DAY, HOUR, RangeOf, StartOf, type TimeRange } from "./time-range";
 
 const MINUTE = 60_000;
 
@@ -18,6 +18,7 @@ export const SETTLED_AFTER_MS = 5 * MINUTE;
 const WRITTEN_AGAIN_AFTER_MS = 2.5 * MINUTE;
 const CHECKED_EVERY_MS = MINUTE;
 const WHOLE_PARTITION = "whole";
+const SWEPT_FOR_DAYS = 7;
 
 /** Names a partition, or a part of what is stored about it. */
 export function PartitionKey(
@@ -25,6 +26,10 @@ export function PartitionKey(
   ...part: (string | number)[]
 ): string {
   return JSON.stringify([stream, tenantId ?? null, ...part]);
+}
+
+function partitionOf(stream: string, tenant: string): EventPartition {
+  return tenant === "" ? { stream } : { stream, tenantId: tenant };
 }
 
 /** What the figures of a day depend on besides its events. */
@@ -127,6 +132,66 @@ export class EventChanges {
     };
   }
 
+  /** Deletes the figures of a range that were counted before a change. They may name what it erased. */
+  async forgetStale(
+    partition: EventPartition,
+    range: TimeRange,
+  ): Promise<void> {
+    const spans = (await this.open()).table("counted_spans");
+    const found = await NotesIn(spans, partition, range)
+      .pluck("_id", "start", "basis")
+      .run();
+    const dayOf = (start: Date) => StartOf(start.getTime(), DAY);
+    const days = new Set(found.map(({ start }) => dayOf(start)));
+    const stateOf = await this.statesOf(partition, [...days]);
+    const stale = found.flatMap(({ _id, start, basis }) =>
+      basis === stateOf(dayOf(start)).basis ? [] : _id,
+    );
+    if (stale.length > 0) await spans.getAll(stale).delete().run();
+  }
+
+  /**
+   * Deletes what is left of older changes, once a night:
+   *
+   * - The figures that an instance stored after a purge or a rewrite had begun,
+   *   when it died before it could delete them.
+   * - The changes of days made over a day ago, or there would be one more for each
+   *   day that expires. What was counted before a change goes first, so nothing is
+   *   left that would pass for right without it.
+   */
+  async forgetOld(): Promise<void> {
+    const notes = await this.open();
+    const changes = notes.table("event_changes");
+    const since = (days: number) => new Date(Date.now() - days * DAY);
+    const recent = changes.filter((change) =>
+      change.key("underWayUntil").ge(since(SWEPT_FOR_DAYS)),
+    );
+    for (const { stream, tenant, day } of await recent.run()) {
+      if (day) continue;
+      await this.forgetStale(partitionOf(stream, tenant), RangeOf());
+    }
+    const old = changes.filter((change) =>
+      change
+        .key("underWayUntil")
+        .lt(since(1))
+        .and(change.key("day").ge(EARLIEST)),
+    );
+    for (const { _id, stream, tenant, day } of await old.run()) {
+      if (!day) continue;
+      const from = day.getTime();
+      await NotesIn(notes.table("counted_spans"), partitionOf(stream, tenant), {
+        from,
+        to: from + DAY,
+      })
+        .delete()
+        .run();
+      await old
+        .filter((change) => change.key("_id").eq(_id))
+        .delete()
+        .run();
+    }
+  }
+
   private async during<Result>(
     writeDown: () => Promise<void>,
     work: () => Promise<Result>,
@@ -178,34 +243,6 @@ export class EventChanges {
     )
       .table("event_changes")
       .insert(changes, { conflict: "replace" })
-      .run();
-  }
-}
-
-/**
- * Deletes the changes of days made over a day ago, or there would be one more
- * for each day that expires. What was counted before a change goes first, so
- * nothing is left that would pass for right without it.
- */
-export async function ForgetOldChanges(notes: Notes): Promise<void> {
-  const changes = notes.table("event_changes");
-  const limit = new Date(Date.now() - DAY);
-  const old = changes.filter((change) =>
-    change.key("underWayUntil").lt(limit).and(change.key("day").ge(EARLIEST)),
-  );
-  for (const { _id, stream, tenant, day } of await old.run()) {
-    if (!day) continue;
-    const from = day.getTime();
-    await NotesIn(
-      notes.table("counted_spans"),
-      { stream, tenantId: tenant },
-      { from, to: from + DAY },
-    )
-      .delete()
-      .run();
-    await old
-      .filter((change) => change.key("_id").eq(_id))
-      .delete()
       .run();
   }
 }

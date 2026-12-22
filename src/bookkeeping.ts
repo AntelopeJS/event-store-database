@@ -37,7 +37,11 @@ export interface KeptRow extends NoteOfRollup, NamedRow {}
  * the current day add to them. Losing one costs a count of its events.
  */
 export interface CountedSpan extends NoteOfRollup {
-  /** What the rows were counted under. They hold only while it is still so. */
+  /** The length of an hour or of a day. */
+  lengthMs: number;
+  /** The declaration of the rollup the rows were counted for. */
+  signature: string;
+  /** The changes the rows were counted after. They hold only while there is no other. */
   basis: string;
   /** The rows, as JSON. */
   rows: string;
@@ -96,6 +100,8 @@ export function Bookkeeping(): () => Promise<Notes> {
         tenant: "string",
         rollup: "string",
         start: "date",
+        lengthMs: "number",
+        signature: "string",
         basis: "string",
         rows: "string",
       },

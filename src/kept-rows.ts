@@ -29,13 +29,14 @@ export async function DeleteRows<Row extends { _id: string }>(
   ids: readonly string[],
   checkTurn: CheckTurn,
 ): Promise<void> {
-  for (const chunk of chunksOf(ids, IDS_PER_QUERY)) {
+  for (const chunk of ChunksOf(ids, IDS_PER_QUERY)) {
     checkTurn();
     await table.getAll(chunk).delete().run();
   }
 }
 
-function* chunksOf<Item>(
+/** The items, `size` at a time. */
+export function* ChunksOf<Item>(
   items: readonly Item[],
   size: number,
 ): Generator<Item[]> {
@@ -103,7 +104,7 @@ export class KeptRows {
     const missing = counted
       .without(this.gathered(await this.in(range).run()))
       .map((row) => this.noteOf(this.idOf(row, epoch), row));
-    for (const batch of chunksOf(missing, ROWS_PER_INSERT)) {
+    for (const batch of ChunksOf(missing, ROWS_PER_INSERT)) {
       checkTurn();
       await InsertMissing(this.table, batch, (rows) =>
         this.table.insert(rows).run(),
@@ -134,7 +135,7 @@ export class KeptRows {
       surplus.push(...others);
       return this.noteOf(id, row);
     });
-    for (const batch of chunksOf(notes, ROWS_PER_INSERT)) {
+    for (const batch of ChunksOf(notes, ROWS_PER_INSERT)) {
       checkTurn();
       await this.table.insert(batch, { conflict: "replace" }).run();
     }
@@ -147,7 +148,7 @@ export class KeptRows {
     groups: Record<string, PlainValue>,
     checkTurn: CheckTurn,
   ): Promise<void> {
-    for (const chunk of chunksOf(
+    for (const chunk of ChunksOf(
       rows.map(({ _id }) => _id),
       IDS_PER_QUERY,
     )) {

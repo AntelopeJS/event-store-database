@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import path from "node:path";
 import { mock } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { WriteObservers } from "@antelopejs/interface-database";
 import { ApplyEventRetention } from "@antelopejs/interface-event-store";
 
@@ -13,6 +14,9 @@ import { memberDaysOf, signInsOf } from "./helpers/sign-ins";
 
 const MS_PER_MINUTE = 60_000;
 const MS_PER_DAY = 86_400_000;
+
+/** No id can contain it: none has a space. */
+const ERASED = "Ada Lovelace";
 const OTHER_INSTANCE = path.resolve("dist/test/helpers/other-instance.js");
 
 const daysAgo = (days: number) => new Date(Date.now() - days * MS_PER_DAY);
@@ -38,6 +42,23 @@ async function startInstance(
   };
 }
 
+async function readOnceChangesAreOver(workspace: string): Promise<string[]> {
+  mock.timers.tick(10 * MS_PER_MINUTE);
+  return memberDaysOf(workspace);
+}
+
+async function notesOn(
+  workspace: string,
+  table: "kept_rows" | "counted_spans" | "event_changes",
+) {
+  const notes = await (await Bookkeeping()()).table(table).run();
+  return notes.filter(({ tenant }) => tenant === workspace);
+}
+
+async function applyNightly(): Promise<void> {
+  await new NightlyPurge(Bookkeeping(), 3).runOnce(new Date());
+}
+
 describe("figures kept from one read to the next", () => {
   let workspace: string;
 
@@ -56,24 +77,12 @@ describe("figures kept from one read to the next", () => {
     mock.timers.reset();
   });
 
-  async function readOnceChangesAreOver(): Promise<string[]> {
-    mock.timers.tick(10 * MS_PER_MINUTE);
-    return memberDaysOf(workspace);
-  }
-
-  async function notesOn(
-    table: "kept_rows" | "counted_spans" | "event_changes",
-  ) {
-    const notes = await (await Bookkeeping()()).table(table).run();
-    return notes.filter(({ tenant }) => tenant === workspace);
-  }
-
   it("are counted once while nothing changes them", async () => {
     const writes = new Set<string>();
     const observe = ({ table }: { table: string }) => writes.add(table);
     WriteObservers.register(observe);
     try {
-      const first = await readOnceChangesAreOver();
+      const first = await readOnceChangesAreOver(workspace);
       assert.deepEqual(first, [
         `${dayOf(6)} ada: 1, 10`,
         `${dayOf(6)} bob: 1, null`,
@@ -93,7 +102,7 @@ describe("figures kept from one read to the next", () => {
   it("are counted again as soon as their events change", async () => {
     const signIns = signInsOf(workspace);
     const today = `${dayOf(0)} ada: 1, 50`;
-    await readOnceChangesAreOver();
+    await readOnceChangesAreOver(workspace);
 
     await signIns.append([{ at: daysAgo(5), member: "ada", ms: 40 }]);
     assert.deepEqual(await memberDaysOf(workspace), [
@@ -103,7 +112,7 @@ describe("figures kept from one read to the next", () => {
       today,
     ]);
 
-    await readOnceChangesAreOver();
+    await readOnceChangesAreOver(workspace);
     await signIns.purge({
       filter: [{ field: "member", op: "eq", value: "bob" }],
     });
@@ -115,7 +124,7 @@ describe("figures kept from one read to the next", () => {
   });
 
   it("are counted again after an instance that died on its append", async () => {
-    await readOnceChangesAreOver();
+    await readOnceChangesAreOver(workspace);
 
     const work = await startInstance(workspace, {
       MEMBER: "eve",
@@ -124,42 +133,98 @@ describe("figures kept from one read to the next", () => {
     });
 
     assert.equal(await work(), "SIGKILL");
-    const counted = await readOnceChangesAreOver();
+    const counted = await readOnceChangesAreOver(workspace);
     assert.ok(counted.includes(`${dayOf(5)} eve: 1, null`), counted.join("\n"));
-  });
-
-  it("leave no trace of what a rewrite erases", async () => {
-    await signInsOf(workspace).append([{ at: daysAgo(50), member: "ada" }]);
-    await ApplyEventRetention();
-    await readOnceChangesAreOver();
-
-    await signInsOf(workspace).rewrite({
-      filter: [{ field: "member", op: "eq", value: "ada" }],
-      set: { member: "erased" },
-    });
-
-    const stored = JSON.stringify([
-      await notesOn("kept_rows"),
-      await notesOn("counted_spans"),
-    ]);
-    assert.ok(stored.includes("erased"));
-    assert.ok(!stored.includes("ada"));
   });
 
   it("stay right once the nightly purge forgets the changes of their events", async () => {
     const at = daysAgo(0);
     const day = dayOf(0);
     mock.timers.tick(2 * MS_PER_DAY);
-    const before = await readOnceChangesAreOver();
+    const before = await readOnceChangesAreOver(workspace);
     assert.equal(before.at(-1), `${day} ada: 1, 50`);
     await signInsOf(workspace).append([{ at, member: "ada", ms: 70 }]);
 
     mock.timers.tick(2 * MS_PER_DAY);
-    await new NightlyPurge(Bookkeeping(), 3).runOnce(new Date());
+    await applyNightly();
 
-    assert.deepEqual(await notesOn("event_changes"), []);
+    assert.deepEqual(await notesOn(workspace, "event_changes"), []);
     const after = await memberDaysOf(workspace);
     assert.equal(after.at(-1), `${day} ada: 2, 60`);
+  });
+});
+
+describe("figures of a member that a rewrite erases", () => {
+  let workspace: string;
+
+  beforeEach(async () => {
+    workspace = randomUUID();
+    mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    await signInsOf(workspace).append([
+      { at: daysAgo(50), member: ERASED },
+      { at: daysAgo(6), member: ERASED },
+    ]);
+    await ApplyEventRetention();
+    await readOnceChangesAreOver(workspace);
+  });
+
+  afterEach(() => {
+    mock.timers.reset();
+  });
+
+  async function erase(): Promise<void> {
+    await signInsOf(workspace).rewrite({
+      filter: [{ field: "member", op: "eq", value: ERASED }],
+      set: { member: "nobody" },
+    });
+  }
+
+  async function assertErased(): Promise<void> {
+    const rows = JSON.stringify([
+      await notesOn(workspace, "kept_rows"),
+      await notesOn(workspace, "counted_spans"),
+    ]);
+    assert.ok(rows.includes("nobody") && !rows.includes(ERASED), rows);
+  }
+
+  it("keep no trace of the name", async () => {
+    await erase();
+    await assertErased();
+  });
+
+  it("keep no trace of it when reads count them meanwhile", async () => {
+    const others = Array.from({ length: 5000 }, (_, index) => ({
+      at: daysAgo(1 + (index % 10)),
+      member: "bob",
+    }));
+    for (const delayMs of [0, 2, 5, 10, 20]) {
+      await signInsOf(workspace).append([
+        ...others.splice(0, 1000),
+        { at: daysAgo(12), member: ERASED },
+      ]);
+      mock.timers.tick(10 * MS_PER_MINUTE);
+      const reading = memberDaysOf(workspace);
+      await sleep(delayMs);
+      await erase();
+      await reading;
+      await assertErased();
+    }
+  });
+
+  it("keep no trace of it the night after a read that died meanwhile", async () => {
+    await signInsOf(workspace).append([{ at: daysAgo(0), member: ERASED }]);
+    mock.timers.tick(2 * MS_PER_DAY);
+    await readOnceChangesAreOver(workspace);
+    const notes = await Bookkeeping()();
+    const counted = await notesOn(workspace, "counted_spans");
+    await erase();
+    await notes.table("counted_spans").insert(counted).run();
+    await assert.rejects(assertErased());
+
+    mock.timers.tick(MS_PER_DAY);
+    await applyNightly();
+
+    await assertErased();
   });
 });
 

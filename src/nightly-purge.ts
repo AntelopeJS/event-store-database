@@ -2,7 +2,7 @@ import { Logging } from "@antelopejs/interface-core/logging";
 import { ApplyEventRetention } from "@antelopejs/interface-event-store";
 
 import type { Notes } from "./bookkeeping";
-import { ForgetOldChanges } from "./event-changes";
+import { EventChanges } from "./event-changes";
 import { ChangeTurn, FindTurn, NOT_HELD } from "./turns";
 
 const NIGHTLY = "nightly";
@@ -41,15 +41,14 @@ export class NightlyPurge {
     const night = new Date(now.getTime() - this.hour * MS_PER_HOUR)
       .toISOString()
       .slice(0, "YYYY-MM-DD".length);
-    const notes = await this.open();
-    const purges = notes.table("purges");
+    const purges = (await this.open()).table("purges");
     const turn = await FindTurn(purges, NIGHTLY);
     if (turn.doneNight === night || turn.heldUntil > now) return;
     const heldUntil = new Date(now.getTime() + HELD_FOR_MS);
     const taken = await ChangeTurn(purges, turn, { heldUntil });
     if (!taken) return;
+    await new EventChanges(this.open).forgetOld();
     await ApplyEventRetention();
-    await ForgetOldChanges(notes);
     await ChangeTurn(purges, taken, { heldUntil: NOT_HELD, doneNight: night });
   }
 }
