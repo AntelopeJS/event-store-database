@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import type {
+  EventPartition,
   EventRollupDefinition,
   EventStoreProvider,
   StoredEvent,
@@ -31,14 +33,25 @@ const daysPer = (field: string): EventRollupDefinition<[string]> => ({
 
 const ROUTE_DAYS = { route_days: daysPer("route") };
 const USER_DAYS = { user_days: daysPer("userName") };
+const USER_DAYS_WITH_LAST = {
+  user_days: {
+    ...USER_DAYS.user_days,
+    figures: {
+      ...USER_DAYS.user_days.figures,
+      last: { op: "max", path: "at" },
+    },
+  },
+} satisfies Record<string, EventRollupDefinition<[string]>>;
+
+const call = (days: number, userName: string): StoredEvent => ({
+  _id: randomUUID(),
+  at: daysAgo(days),
+  route: "/",
+  userName,
+});
 
 const callsFiveDaysAgo = (): StoredEvent[] =>
-  [NAME, NAME, "bob"].map((userName) => ({
-    _id: randomUUID(),
-    at: daysAgo(5),
-    route: "/",
-    userName,
-  }));
+  [NAME, NAME, "bob"].map((userName) => call(5, userName));
 
 /** An instance of the project. `around` runs each change of its events. */
 function instanceDeclaring(
@@ -81,6 +94,18 @@ function instanceDeclaring(
   return provider;
 }
 
+const userDayRows = (instance: EventStoreProvider, partition: EventPartition) =>
+  instance.readRollup(
+    { ...partition, rollup: "user_days", filter: [] },
+    {
+      groupBy: ["start", "userName"],
+      order: [
+        { field: "start", direction: "asc" },
+        { field: "userName", direction: "asc" },
+      ],
+    },
+  );
+
 describe("a rollup that an older instance does not know", () => {
   let stream: string;
   let tenantId: string;
@@ -105,16 +130,7 @@ describe("a rollup that an older instance does not know", () => {
     ]);
 
   async function userDays(instance: EventStoreProvider): Promise<string[]> {
-    const rows = await instance.readRollup(
-      { stream, tenantId, rollup: "user_days", filter: [] },
-      {
-        groupBy: ["start", "userName"],
-        order: [
-          { field: "start", direction: "asc" },
-          { field: "userName", direction: "asc" },
-        ],
-      },
-    );
+    const rows = await userDayRows(instance, { stream, tenantId });
     return rows.map(({ start, userName, calls }) =>
       [(TODAY - Number(start)) / MS_PER_DAY, userName, calls].join(" "),
     );
@@ -210,6 +226,79 @@ describe("a rollup that an older instance does not know", () => {
       await assert.rejects(erase(older), /died/);
 
       assert.deepEqual(await userDays(newer), counted);
+    });
+  }
+});
+
+describe("the retention that an older instance applies", () => {
+  let partition: EventPartition;
+
+  beforeEach(() => {
+    partition = {
+      stream: `calls_${randomUUID().slice(0, 8)}`,
+      tenantId: randomUUID(),
+    };
+  });
+
+  const eventsLeft = (instance: EventStoreProvider) =>
+    instance.count({ ...partition, filter: [] });
+
+  for (const [known, before, since] of [
+    ["no rollup", {}, USER_DAYS],
+    ["another rollup", ROUTE_DAYS, { ...ROUTE_DAYS, ...USER_DAYS }],
+    ["fewer figures of the rollup", USER_DAYS, USER_DAYS_WITH_LAST],
+  ] as const) {
+    it(`leaves the events to a newer one when it knows ${known}`, async () => {
+      const older = instanceDeclaring(partition.stream, before);
+      await older.append(partition, callsFiveDaysAgo());
+      const newer = instanceDeclaring(partition.stream, since);
+      const rows = await userDayRows(newer, partition);
+
+      await older.expireEvents(partition, daysAgo(2));
+      assert.deepEqual(await userDayRows(newer, partition), rows);
+
+      await newer.expireEvents(partition, daysAgo(2));
+      assert.equal(await eventsLeft(newer), 0);
+      assert.deepEqual(await userDayRows(newer, partition), rows);
+    });
+  }
+
+  it("stops at the day under way when a newer one declares a rollup", async () => {
+    const days = Array.from({ length: 60 }, (_, index) => 70 - index);
+    const older = instanceDeclaring(partition.stream, ROUTE_DAYS);
+    await older.append(
+      partition,
+      days.map((day) => call(day, "bob")),
+    );
+    const expiring = older.expireEvents(partition, daysAgo(2));
+    while ((await eventsLeft(older)) === days.length) await sleep(1);
+
+    const newer = instanceDeclaring(partition.stream, {
+      ...ROUTE_DAYS,
+      ...USER_DAYS,
+    });
+    const { length: declaredWith } = await userDayRows(newer, partition);
+    await expiring;
+
+    const { length: kept } = await userDayRows(newer, partition);
+    assert.ok(declaredWith > 2, `${declaredWith} days left to expire`);
+    assert.ok(kept >= declaredWith - 1, `${kept} of ${declaredWith} days`);
+  });
+
+  for (const [when, first, last] of [
+    ["the older code starts again after a rollback", ROUTE_DAYS, ROUTE_DAYS],
+    ["no instance declares the rollup any more", {}, {}],
+  ] as const) {
+    it(`goes on once ${when}`, async () => {
+      const older = instanceDeclaring(partition.stream, first);
+      await older.append(partition, callsFiveDaysAgo());
+      const newer = instanceDeclaring(partition.stream, USER_DAYS);
+      await userDayRows(newer, partition);
+
+      const restarted = instanceDeclaring(partition.stream, last);
+      await restarted.expireEvents(partition, daysAgo(2));
+
+      assert.equal(await eventsLeft(restarted), 0);
     });
   }
 });
