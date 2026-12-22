@@ -1,38 +1,152 @@
-import { Schema } from "@antelopejs/interface-database";
-import type { EventStreamSchema } from "@antelopejs/interface-event-store";
+import {
+  Schema,
+  type SchemaInstance,
+  type Selection,
+  type Table,
+} from "@antelopejs/interface-database";
+import type {
+  EventPartition,
+  EventStreamSchema,
+} from "@antelopejs/interface-event-store";
+
+import type { NamedRow } from "./rollup-rows";
+import { BoundsOf, type TimeRange } from "./time-range";
+import type { Turn } from "./turns";
 
 /** What the events of a stream were last stored under. */
-export interface StoredStream {
+interface StoredStream {
   _id: string;
   schema: EventStreamSchema;
 }
 
-/** The nightly purge, as the instances of the project share it. */
-export interface PurgeTurn {
+/** Something stored about a rollup in one partition. */
+interface NoteOfRollup {
   _id: string;
-  /** Changes with every write, so two instances cannot take the same turn. */
-  revision: string;
-  /** Until when the instance that took the turn has it to itself. */
-  heldUntil: Date;
-  /** The last night whose purge succeeded, as `YYYY-MM-DD`. */
-  doneNight?: string;
+  stream: string;
+  /** Empty for a project-wide stream. */
+  tenant: string;
+  rollup: string;
+  start: Date;
 }
+
+/** A row of a rollup that stands alone, because its events are gone or never were stored. */
+export interface KeptRow extends NoteOfRollup, NamedRow {}
+
+/**
+ * The rows of a rollup for a day that ended, or what the events of an hour of
+ * the current day add to them. Losing one costs a count of its events.
+ */
+export interface CountedSpan extends NoteOfRollup {
+  /** What the rows were counted under. They hold only while it is still so. */
+  basis: string;
+  /** The rows, as JSON. */
+  rows: string;
+}
+
+/** That events which may be counted already have changed: those of one day, or of a whole partition. */
+export interface EventChange {
+  _id: string;
+  stream: string;
+  /** Empty for a project-wide stream. */
+  tenant: string;
+  /** The start of the day. Left out for a whole partition. */
+  day?: Date;
+  /** Changes each time, before the events do. */
+  revision: string;
+  /** Until when the change may still be going on. */
+  underWayUntil: Date;
+}
+
+interface BookkeepingTables {
+  streams: StoredStream;
+  purges: Turn;
+  kept_rows: KeptRow;
+  counted_spans: CountedSpan;
+  event_changes: EventChange;
+}
+
+/** The tables where the module keeps its own notes. */
+export type Notes = SchemaInstance<BookkeepingTables>;
 
 const BOOKKEEPING_SCHEMA = "event-store-database";
 
-export function Bookkeeping() {
-  const schema = new Schema<{ streams: StoredStream; purges: PurgeTurn }>(
-    BOOKKEEPING_SCHEMA,
-    {
-      streams: { fields: { schema: "any" }, indexes: {} },
-      purges: {
-        fields: { revision: "string", heldUntil: "date", doneNight: "string" },
-        indexes: {},
+export function Bookkeeping(): () => Promise<Notes> {
+  const schema = new Schema<BookkeepingTables>(BOOKKEEPING_SCHEMA, {
+    streams: { fields: { schema: "any" }, indexes: {} },
+    purges: {
+      fields: { revision: "string", heldUntil: "date", doneNight: "string" },
+      indexes: {},
+    },
+    kept_rows: {
+      fields: {
+        stream: "string",
+        tenant: "string",
+        rollup: "string",
+        start: "date",
+        groups: "any",
+        figures: "any",
+      },
+      indexes: {
+        rollup_start: { fields: ["stream", "tenant", "rollup", "start"] },
       },
     },
-  );
+    counted_spans: {
+      fields: {
+        stream: "string",
+        tenant: "string",
+        rollup: "string",
+        start: "date",
+        basis: "string",
+        rows: "string",
+      },
+      indexes: {
+        rollup_start: { fields: ["stream", "tenant", "rollup", "start"] },
+      },
+    },
+    event_changes: {
+      fields: {
+        stream: "string",
+        tenant: "string",
+        day: "date",
+        revision: "string",
+        underWayUntil: "date",
+      },
+      indexes: {},
+    },
+  });
+  let created: Promise<string> | undefined;
   return async () => {
-    await schema.createInstance().run();
+    created ??= schema
+      .createInstance()
+      .run()
+      .catch((error: unknown) => {
+        created = undefined;
+        throw error;
+      });
+    await created;
     return schema.instance();
   };
+}
+
+/** The notes on the rollups of a partition whose hour or day starts in a range. */
+export function NotesIn<Note extends NoteOfRollup>(
+  table: Table<Note>,
+  { stream, tenantId = "" }: EventPartition,
+  range: TimeRange,
+  rollup?: string,
+): Selection<Note> {
+  const { from, to } = BoundsOf(range);
+  return table.filter((row) => {
+    const note = row.cast<NoteOfRollup>();
+    const ofPartition = note
+      .key("stream")
+      .eq(stream)
+      .and(note.key("tenant").eq(tenantId));
+    const ofRollup =
+      rollup === undefined
+        ? ofPartition
+        : ofPartition.and(note.key("rollup").eq(rollup));
+    const started = ofRollup.and(note.key("start").ge(from));
+    return to ? started.and(note.key("start").lt(to)) : started;
+  });
 }

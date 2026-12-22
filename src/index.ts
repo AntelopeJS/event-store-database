@@ -6,6 +6,7 @@ import { type Options, PurgeHourOf } from "./config";
 import { RestoreEventSchemas, EventSchemas } from "./event-schemas";
 import { NightlyPurge } from "./nightly-purge";
 import { CreateProvider } from "./provider";
+import { Rollups } from "./rollups";
 import { EventStreams } from "./streams";
 
 export type { Options } from "./config";
@@ -19,7 +20,11 @@ export function construct(options?: Options): void {
   RestoreEventSchemas();
   const streams = new EventStreams(open);
   ImplementInterface(eventStore, {
-    internal: CreateProvider(streams, new EventSchemas(streams)),
+    internal: CreateProvider(
+      streams,
+      new EventSchemas(streams),
+      new Rollups(open),
+    ),
   });
   purge = new NightlyPurge(open, purgeHour);
 }

@@ -1,34 +1,14 @@
-import { randomUUID } from "node:crypto";
 import { Logging } from "@antelopejs/interface-core/logging";
-import {
-  IsDuplicateKeyError,
-  type SchemaInstance,
-  type Table,
-} from "@antelopejs/interface-database";
 import { ApplyEventRetention } from "@antelopejs/interface-event-store";
 
-import type { PurgeTurn } from "./bookkeeping";
-
-type PurgeTurns = SchemaInstance<{ purges: PurgeTurn }>;
+import type { Notes } from "./bookkeeping";
+import { ForgetOldChanges } from "./event-changes";
+import { ChangeTurn, FindTurn, NOT_HELD } from "./turns";
 
 const NIGHTLY = "nightly";
 const MS_PER_HOUR = 3_600_000;
 const CHECK_EVERY_MS = 600_000;
 const HELD_FOR_MS = 6 * MS_PER_HOUR;
-const NOT_HELD = new Date(0);
-
-async function findOrCreateTurn(purges: Table<PurgeTurn>): Promise<PurgeTurn> {
-  const known = await purges.get(NIGHTLY).run();
-  if (known) return known;
-  const first = { _id: NIGHTLY, revision: randomUUID(), heldUntil: NOT_HELD };
-  try {
-    await purges.insert(first).run();
-    return first;
-  } catch (error) {
-    if (!IsDuplicateKeyError(error)) throw error;
-    return findOrCreateTurn(purges);
-  }
-}
 
 /**
  * Applies the retentions once a night, whichever instance of the project gets
@@ -40,7 +20,7 @@ export class NightlyPurge {
 
   /** @param hour Hour of the day at which a night starts, in UTC */
   constructor(
-    private readonly open: () => Promise<PurgeTurns>,
+    private readonly open: () => Promise<Notes>,
     private readonly hour: number,
   ) {}
 
@@ -61,29 +41,15 @@ export class NightlyPurge {
     const night = new Date(now.getTime() - this.hour * MS_PER_HOUR)
       .toISOString()
       .slice(0, "YYYY-MM-DD".length);
-    const purges = (await this.open()).table("purges");
-    const turn = await findOrCreateTurn(purges);
+    const notes = await this.open();
+    const purges = notes.table("purges");
+    const turn = await FindTurn(purges, NIGHTLY);
     if (turn.doneNight === night || turn.heldUntil > now) return;
-    const revision = randomUUID();
-    const taken = await purges
-      .atomicMutation(NIGHTLY, {
-        type: "update",
-        revisionField: "revision",
-        expectedRevision: turn.revision,
-        nextRevision: revision,
-        patch: { heldUntil: new Date(now.getTime() + HELD_FOR_MS) },
-      })
-      .run();
-    if (taken !== "applied") return;
+    const heldUntil = new Date(now.getTime() + HELD_FOR_MS);
+    const taken = await ChangeTurn(purges, turn, { heldUntil });
+    if (!taken) return;
     await ApplyEventRetention();
-    await purges
-      .atomicMutation(NIGHTLY, {
-        type: "update",
-        revisionField: "revision",
-        expectedRevision: revision,
-        nextRevision: randomUUID(),
-        patch: { heldUntil: NOT_HELD, doneNight: night },
-      })
-      .run();
+    await ForgetOldChanges(notes);
+    await ChangeTurn(purges, taken, { heldUntil: NOT_HELD, doneNight: night });
   }
 }

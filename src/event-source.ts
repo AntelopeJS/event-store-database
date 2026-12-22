@@ -1,0 +1,63 @@
+import type { Selection, Table } from "@antelopejs/interface-database";
+import type {
+  EventPartition,
+  EventStreamDefinition,
+  EventStreamSchema,
+} from "@antelopejs/interface-event-store";
+
+import type { EventRow } from "./event-table";
+import { ReaderAt } from "./event-values";
+import { SelectEvents } from "./selection";
+import { BoundsOf, type TimeRange } from "./time-range";
+
+/** The events of a partition, and what their stream is. */
+export interface EventSource {
+  partition: EventPartition;
+  table: Table<EventRow>;
+  definition: EventStreamDefinition;
+  /** What is stored of the declarations, the rollups no longer declared included. */
+  stored: EventStreamSchema;
+}
+
+export function TimeOf(
+  { definition }: Pick<EventSource, "definition">,
+  event: EventRow,
+): number {
+  return Number(ReaderAt(definition.timeField)(event));
+}
+
+export function EventsIn(
+  { table, definition }: EventSource,
+  range: TimeRange,
+): Selection<EventRow> {
+  return SelectEvents(table, definition, { ...BoundsOf(range), filter: [] });
+}
+
+/** When the first event of a range happened. */
+export async function FirstEventIn(
+  source: EventSource,
+  range: TimeRange,
+): Promise<number | undefined> {
+  const { timeField } = source.definition;
+  const [first] = await EventsIn(source, range)
+    .orderBy(timeField, "asc")
+    .slice(0, 1)
+    .pluck(timeField)
+    .cast<EventRow>()
+    .run();
+  return first && TimeOf(source, first);
+}
+
+/** Reads some fields of each event of a range, without holding all the events. */
+export async function EachEventIn(
+  source: EventSource,
+  range: TimeRange,
+  columns: readonly string[],
+  visit: (event: EventRow) => void,
+): Promise<void> {
+  if (range.from >= range.to) return;
+  const events = EventsIn(source, range)
+    .pluck(...new Set([source.definition.timeField, ...columns]))
+    .cast<EventRow>();
+  for await (const event of events.cursor()) visit(event);
+}
