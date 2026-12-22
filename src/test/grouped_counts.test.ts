@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
 import { Query } from "@antelopejs/interface-database";
 import {
@@ -6,14 +7,14 @@ import {
   Filterable,
   GetEventRollup,
   GetEventStream,
-  ProjectEvent,
   RegisterEventRollup,
   RegisterEventStream,
   TimeField,
+  WorkspaceEvent,
 } from "@antelopejs/interface-event-store";
 
 @RegisterEventStream("grouped_orders", { retention: "forever" })
-class Order extends ProjectEvent {
+class Order extends WorkspaceEvent {
   @TimeField() declare at: Date;
   @EventField("string") declare shop?: string;
   @Filterable() @EventField("number") declare price?: number;
@@ -71,6 +72,10 @@ const OneByOne = RegisterEventRollup(Order, "one_by_one", {
 const MONDAY = new Date("2026-03-09T00:00:00.000Z");
 const MONDAY_NIGHT = new Date("2026-03-09T23:59:59.999Z");
 const TUESDAY = new Date("2026-03-10T00:00:00.000Z");
+const TUESDAY_NIGHT = new Date("2026-03-10T23:00:00.000Z");
+const TODAY = new Date("2026-03-20T00:00:00.000Z");
+const NOW = new Date("2026-03-20T02:30:00.000Z");
+const ENDED_HOURS_AND_THIS_ONE = 3;
 const PAID = new Date("2026-03-09T12:00:00.123Z");
 const PAID_LATER = new Date("2026-04-01T08:30:00.456Z");
 
@@ -87,7 +92,7 @@ const NOTHING = {
   lastPaid: null,
 };
 
-const ROWS = [
+const PAST_ROWS = [
   {
     ...NOTHING,
     start: MONDAY,
@@ -118,16 +123,38 @@ const ROWS = [
     start: TUESDAY,
     shop: "a",
     country: "be",
-    orders: 1,
-    notLost: 1,
-    total: -4,
+    orders: 3,
+    unpriced: 1,
+    notLost: 3,
+    heavy: 1,
+    total: 2,
+    averageWeight: 3,
     cheapest: -4,
+    heaviest: 6,
   },
 ];
 
+const TODAY_ROW = {
+  ...NOTHING,
+  start: TODAY,
+  shop: "b",
+  country: "fr",
+  orders: 1,
+  notLost: 1,
+  total: 5,
+  cheapest: 5,
+};
+
+const withRefunds = (rows: readonly object[]) =>
+  rows.map((row) => ({ ...row, refunds: 0 }));
+
 describe("a rollup that the database can group", () => {
-  before(async () => {
-    await GetEventStream(Order).append([
+  let workspace: string;
+
+  beforeEach(async () => {
+    workspace = randomUUID();
+    mock.timers.enable({ apis: ["Date"], now: NOW });
+    await GetEventStream(Order, workspace).append([
       {
         at: MONDAY,
         shop: "a",
@@ -158,24 +185,55 @@ describe("a rollup that the database can group", () => {
       },
       { at: MONDAY, cart: { country: { code: "be" } } },
       { at: MONDAY, state: "paid", cart: [1, 2] },
-      { at: TUESDAY, shop: "a", price: -4, cart: { country: "be" } },
+      {
+        at: TUESDAY,
+        shop: "a",
+        price: -4,
+        cart: { country: "be", weight: 1 },
+      },
+      {
+        at: TUESDAY_NIGHT,
+        shop: "a",
+        price: 6,
+        cart: { country: "be", weight: 2 },
+      },
+      { at: TUESDAY_NIGHT, shop: "a", cart: { country: "be", weight: 6 } },
+      { at: NOW, shop: "b", price: 5, cart: { country: "fr" } },
     ]);
   });
 
   afterEach(() => {
+    mock.timers.reset();
     mock.restoreAll();
   });
 
-  it("takes no event out of the database, and gives the figures counted one by one", async () => {
+  it("takes no event of a past range out of the database, and gives the figures counted one by one", async () => {
     const reads = mock.method(Query.prototype, "cursor").mock;
+    const past = { to: TODAY };
 
-    assert.deepEqual(await GetEventRollup(Grouped).read(), ROWS);
+    assert.deepEqual(
+      await GetEventRollup(Grouped, workspace).read(past),
+      PAST_ROWS,
+    );
     assert.equal(reads.callCount(), 0);
 
     assert.deepEqual(
-      await GetEventRollup(OneByOne).read(),
-      ROWS.map((row) => ({ ...row, refunds: 0 })),
+      await GetEventRollup(OneByOne, workspace).read(past),
+      withRefunds(PAST_ROWS),
     );
     assert.ok(reads.callCount() > 0);
+  });
+
+  it("takes only the events of today out of it for a range that ends now", async () => {
+    const reads = mock.method(Query.prototype, "cursor").mock;
+    const rows = [...PAST_ROWS, TODAY_ROW];
+
+    assert.deepEqual(await GetEventRollup(Grouped, workspace).read(), rows);
+    assert.equal(reads.callCount(), ENDED_HOURS_AND_THIS_ONE);
+
+    assert.deepEqual(
+      await GetEventRollup(OneByOne, workspace).read(),
+      withRefunds(rows),
+    );
   });
 });
