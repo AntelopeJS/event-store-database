@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Schema, type Table } from "@antelopejs/interface-database";
 import type {
   EventPartition,
@@ -83,6 +84,7 @@ export class EventSchemas {
     TableDefinition
   >();
   private readonly refusals = new WeakMap<EventStreamDefinition, Error>();
+  private readonly outsideCallerContext = AsyncLocalStorage.snapshot();
 
   constructor(private readonly streams: EventStreams) {}
 
@@ -127,6 +129,10 @@ export class EventSchemas {
   /**
    * Runs `work`, again when another module defined the schema meanwhile: its
    * queries may then have failed on a table the definition did not have.
+   *
+   * It runs outside the async context of the caller. A module that observes the
+   * writes made in a request would otherwise take a stored event for a change
+   * its member made.
    */
   private async withSchema<Result>(
     stream: string,
@@ -135,20 +141,22 @@ export class EventSchemas {
       definition: EventStreamDefinition,
     ) => Promise<Result>,
   ): Promise<Result> {
-    for (;;) {
-      const definition = await this.streams.admitted(stream);
-      const schema = await this.open(schemaIdOf(definition));
-      const table = tableNamed(schema.definition, stream);
-      const refusal = this.refusals.get(definition);
-      if (!table && refusal) throw refusal;
-      if (!table) continue;
-      checkColumns(definition, table);
-      try {
-        return await work(schema, definition);
-      } catch (error) {
-        if (isCurrent(schema)) throw error;
+    return this.outsideCallerContext(async () => {
+      for (;;) {
+        const definition = await this.streams.admitted(stream);
+        const schema = await this.open(schemaIdOf(definition));
+        const table = tableNamed(schema.definition, stream);
+        const refusal = this.refusals.get(definition);
+        if (!table && refusal) throw refusal;
+        if (!table) continue;
+        checkColumns(definition, table);
+        try {
+          return await work(schema, definition);
+        } catch (error) {
+          if (isCurrent(schema)) throw error;
+        }
       }
-    }
+    });
   }
 
   private async open(schemaId: string): Promise<EventSchema> {
