@@ -1,3 +1,158 @@
-# event-store-database
+<a href="https://github.com/AntelopeJS/antelopejs"><img data-illustration src="./.github/readme/strip.svg" width="100%" alt="PROVIDER · EVENT STORE DATABASE: part of AntelopeJS, hexagonal architecture beyond your own code. A glowing button reads Star AntelopeJS."></a>
 
-Default provider of the AntelopeJS event store interface, on the project's main database.
+<div align="center">
+
+# `@antelopejs/event-store-database`
+
+<a href="https://www.npmjs.com/package/@antelopejs/event-store-database"><img data-illustration alt="npm" src="https://img.shields.io/npm/v/@antelopejs/event-store-database?style=for-the-badge&labelColor=000000&color=000000"></a> <a href="./LICENSE"><img data-illustration alt="License" src="https://img.shields.io/npm/l/@antelopejs/event-store-database?style=for-the-badge&labelColor=000000&color=000000"></a> <a href="https://discord.gg/g4pFt6eXqu"><img data-illustration alt="Discord" src="https://img.shields.io/badge/Discord-18181B?logo=discord&style=for-the-badge&color=000000"></a> <a href="https://interfaces.antelopejs.com/docs/event-store"><img data-illustration alt="Documentation" src="https://img.shields.io/badge/Docs-18181B?style=for-the-badge&color=000000"></a> <a href="https://github.com/AntelopeJS/antelopejs"><img data-illustration alt="Star AntelopeJS" src="https://img.shields.io/github/stars/AntelopeJS/antelopejs?label=Star%20AntelopeJS&style=for-the-badge&labelColor=000000&color=000000&logo=github"></a>
+
+**The default event store of AntelopeJS. It keeps logs and event data in the project's main database, one table per event stream.**
+
+[Documentation](https://interfaces.antelopejs.com/docs/event-store) · [Interfaces](#interfaces) · [All interfaces and providers](https://github.com/AntelopeJS/antelopejs#ecosystem)
+
+</div>
+
+Modules write audit trails, request logs and tracking events through the [event store interface](https://github.com/AntelopeJS/interface-event-store). This module stores them through `@antelopejs/interface-database`, in the database the project already runs. A table written before the event store stays where it is, and no row moves.
+
+## Interfaces
+
+| Interface                                                                                  | Documentation                                                     |
+| ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
+| [`@antelopejs/interface-event-store`](https://github.com/AntelopeJS/interface-event-store) | [Event store](https://interfaces.antelopejs.com/docs/event-store) |
+
+## Requirements
+
+<!-- antelopejs-docs-node:start -->
+
+This package requires Node.js `>=22`.
+<!-- antelopejs-docs-node:end -->
+
+The project also needs a module that provides `@antelopejs/interface-database`, such as [`@antelopejs/postgres`](https://github.com/AntelopeJS/postgres). The conformance suite of the event store runs against PostgreSQL only. The other database modules are untested.
+
+## Install
+
+```bash
+ajs project modules add @antelopejs/event-store-database
+```
+
+The module works without configuration.
+
+## Configuration
+
+| Key         | Default | Description                                                                  |
+| ----------- | ------- | ---------------------------------------------------------------------------- |
+| `purgeHour` | `3`     | Hour of the day, in UTC and from 0 to 23, from which the nightly purge runs. |
+
+## Load a second event store
+
+A project with one event store writes nothing. A project that also loads another provider, such as `clickhouse`, chooses the default one in its own configuration. The highest `exportPriority` wins, and a provider without one has priority 0:
+
+```ts [antelope.config.ts]
+import { defineConfig } from "@antelopejs/interface-core/config";
+
+export default defineConfig({
+  name: "my-project",
+  modules: {
+    "event-store-database": {
+      source: {
+        type: "package",
+        package: "@antelopejs/event-store-database",
+        version: "~0.1.0",
+      },
+      exportPriority: { "@antelopejs/interface-event-store": -1 },
+    },
+  },
+});
+```
+
+With `-1`, every other event store the project loads takes over, whatever its name. **A module cannot set its own priority, so this one cannot make itself the last choice.** Without the line, two providers tie at 0 and the first name in alphabetical order wins.
+
+Changing the default provider moves no event. [Copy them](https://interfaces.antelopejs.com/docs/event-store) with `CopyEventStreams` first.
+
+## Where events are stored
+
+Each stream has a table of its name, with one column per declared field.
+
+| Stream       | Schema                                     | Instance                                     |
+| ------------ | ------------------------------------------ | -------------------------------------------- |
+| Workspace    | `event-store`, or the one `storedIn` names | One per workspace, named by its id           |
+| Project-wide | `event-store`, or the one `storedIn` names | The default one, or the one `storedIn` names |
+
+The module keeps its own notes, the declared fields of each stream and the turn of the nightly purge, in the schema `event-store-database`.
+
+### Indexes
+
+A table has these indexes, for a time field named `at`:
+
+- `at` serves time ranges and the nightly purge.
+- `at_id` serves pages ordered by date.
+- `<field>_at` serves each `@Filterable()` field that is not `json`.
+- Each group of fields in the `indexes` option of the stream gives one index, named by its fields: `["table", "recordId"]` gives `table_recordId`.
+
+When reads filter on a group and want the newest events first, end the group with the time field, as in `["table", "recordId", "at"]`. PostgreSQL then reads the page from the index in order.
+
+## Take over an existing table
+
+Name the stream after the table, and give the schema that holds it in `storedIn`. Declare each field under the name and the type of its column. The schema can hold tables of other modules: their tables, columns, indexes and rows stay as they are, whichever module starts first.
+
+Taking a table over changes its indexes, because `@antelopejs/postgres` drops the ones it built that no definition names any more:
+
+- A single-field index, such as `method`, becomes `method_at`, which still serves a lookup on `method`.
+- **A field that is not `@Filterable()` loses its index.**
+- A compound index stays as it is when `indexes` lists its fields in the same order. Otherwise it is dropped.
+
+While another module still declares the table, that declaration wins. This module then reads and writes the table and changes none of its columns or indexes.
+
+If a field has another type than its column, the database refuses the table. Every call on that stream rejects, and the other tables of the schema keep working.
+
+## Retention
+
+Once a night, the module reads the retention of each stream and deletes the events that are too old. A retention can be a number of days, `"forever"`, or a function that answers for each workspace. One instance of the project takes the turn of the night and the others skip it. If no instance runs at `purgeHour`, the first one to run later catches up. If a purge fails, an instance tries again six hours after it began.
+
+The purge finds the workspaces of a stream among the instances of its schema. An instance that no module created with `createInstance` can be read, but the purge does not see it.
+
+## Compatibility
+
+<!-- antelopejs-docs-compat:start -->
+
+| Package                             | Supported | Tested with                                              |
+| ----------------------------------- | --------- | -------------------------------------------------------- |
+| `@antelopejs/interface-core`        | `~0.5.1`  | `0.5.5`                                                  |
+| `@antelopejs/interface-database`    | `~0.4.6`  | `0.4.6`                                                  |
+| `@antelopejs/interface-event-store` | `~0.1.0`  | `file:vendor/antelopejs-interface-event-store-0.1.0.tgz` |
+
+<!-- antelopejs-docs-compat:end -->
+
+## Contributing
+
+`pnpm test` runs the tests of this repository and the conformance suite of the interface. It starts PostgreSQL with Testcontainers, so it needs Docker. To use a server you already run, set `PG_TEST_URL`. The tests drop and create the database `event_store_database_test` on it:
+
+```bash
+PG_TEST_URL=postgres://postgres:postgres@localhost:5432/postgres pnpm test
+```
+
+The tests write rows with the table declarations of `@antelopejs/dms` and `@antelopejs/dms-api`. Keep both at a version that still declares its log table.
+
+Read [CONTRIBUTING.md](./CONTRIBUTING.md) before you open a pull request.
+
+## Part of AntelopeJS
+
+[AntelopeJS](https://github.com/AntelopeJS/antelopejs) is the TypeScript framework where modules depend on contracts and the application chooses the provider, and [AntelopeJS DMS](https://github.com/AntelopeJS/dms) is built on it.
+
+<!-- antelopejs-framework-modules:start -->
+
+| Area         | Contracts                                                                                                                                                                                                                                                                                                                                                                                                                  | Providers                                                                                                                                                                                                                                           |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| API          | [`interface-api`](https://github.com/AntelopeJS/interface-api) · [`interface-api-util`](https://github.com/AntelopeJS/interface-api-util) · [`interface-data-api`](https://github.com/AntelopeJS/interface-data-api)                                                                                                                                                                                                       | [`api`](https://github.com/AntelopeJS/api)                                                                                                                                                                                                          |
+| Auth         | [`interface-auth`](https://github.com/AntelopeJS/interface-auth)                                                                                                                                                                                                                                                                                                                                                           | [`auth-jwt`](https://github.com/AntelopeJS/auth-jwt)                                                                                                                                                                                                |
+| Database     | [`interface-database`](https://github.com/AntelopeJS/interface-database) · [`interface-database-decorators`](https://github.com/AntelopeJS/interface-database-decorators) · [`interface-database-catalog`](https://github.com/AntelopeJS/interface-database-catalog) · [`interface-mongodb`](https://github.com/AntelopeJS/interface-mongodb) · [`interface-rethinkdb`](https://github.com/AntelopeJS/interface-rethinkdb) | [`postgres`](https://github.com/AntelopeJS/postgres) · [`mysql`](https://github.com/AntelopeJS/mysql) · [`mongodb`](https://github.com/AntelopeJS/mongodb) · [`rethinkdb`](https://github.com/AntelopeJS/rethinkdb)                                 |
+| Redis        | [`interface-redis`](https://github.com/AntelopeJS/interface-redis) · [`interface-redis-scheduler`](https://github.com/AntelopeJS/interface-redis-scheduler)                                                                                                                                                                                                                                                                | [`redis`](https://github.com/AntelopeJS/redis)                                                                                                                                                                                                      |
+| Email        | [`interface-email`](https://github.com/AntelopeJS/interface-email)                                                                                                                                                                                                                                                                                                                                                         | [`nodemailer`](https://github.com/AntelopeJS/nodemailer) · [`brevo`](https://github.com/AntelopeJS/brevo)                                                                                                                                           |
+| File storage | [`interface-file-storage`](https://github.com/AntelopeJS/interface-file-storage)                                                                                                                                                                                                                                                                                                                                           | [`file-storage-local`](https://github.com/AntelopeJS/file-storage-local) · [`file-storage-s3`](https://github.com/AntelopeJS/file-storage-s3)                                                                                                       |
+| Payments     | [`interface-payment`](https://github.com/AntelopeJS/interface-payment) · [`interface-subscriptions`](https://github.com/AntelopeJS/interface-subscriptions) · [`interface-stripe`](https://github.com/AntelopeJS/interface-stripe)                                                                                                                                                                                         | [`stripe`](https://github.com/AntelopeJS/stripe) · [`mollie`](https://github.com/AntelopeJS/mollie) · [`checkout-com`](https://github.com/AntelopeJS/checkout-com) · [`payment-subscriptions`](https://github.com/AntelopeJS/payment-subscriptions) |
+
+<!-- antelopejs-framework-modules:end -->
+
+## License
+
+[Apache-2.0](./LICENSE)
