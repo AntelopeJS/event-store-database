@@ -129,11 +129,15 @@ A stream can declare [rollups](https://interfaces.antelopejs.com/docs/event-stor
 
 The first read counts the events. It stores the rows of each day that ended, and of each hour of today that ended at least five minutes ago. **The next reads count only the events since then.** Here is a read of 30 days, on 200,000 events with 200 routes and 26 figures:
 
-| Read                   | PostgreSQL | MongoDB  |
-| ---------------------- | ---------- | -------- |
-| `aggregate`, per route | 1,720 ms   | 2,338 ms |
-| Rollup, the first read | 2,092 ms   | 2,165 ms |
-| Rollup, the next reads | 40 ms      | 46 ms    |
+| Read                              | PostgreSQL | MongoDB  |
+| --------------------------------- | ---------- | -------- |
+| `aggregate`, per route            | 265 ms     | 1,515 ms |
+| `aggregate`, per day              | 2,782 ms   | 4,531 ms |
+| Rollup, per route, the first read | 2,029 ms   | 2,084 ms |
+| Rollup, per route, the next reads | 46 ms      | 41 ms    |
+| Rollup, per day, the next reads   | 36 ms      | 36 ms    |
+
+The `aggregate` rows add up 22 calls: one for the 5 plain figures, and one for each of the 21 conditional counts. On PostgreSQL, the 5 plain figures alone take 37 ms per route, as long as a rollup takes. There, declare a rollup for conditional counts, for figures per day, or to keep figures longer than events.
 
 Three changes make a read count stored days again:
 
