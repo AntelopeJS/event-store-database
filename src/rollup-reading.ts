@@ -63,8 +63,11 @@ export class RollupReading {
     };
     const counted = await this.countedRows(wanted);
     const kept = await this.keptRows(wanted);
-    const isKept = new Set(kept.map(RowKey));
-    return [...counted.filter((row) => !isKept.has(RowKey(row))), ...kept];
+    const countedBuckets = new Set(counted.map(({ start }) => start));
+    const replaced = new Set(
+      kept.filter(({ start }) => countedBuckets.has(start)).map(RowKey),
+    );
+    return [...counted.filter((row) => !replaced.has(RowKey(row))), ...kept];
   }
 
   /** What the events give. Rows that share a bucket and groups add up. */
