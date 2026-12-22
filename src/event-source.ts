@@ -33,6 +33,21 @@ export function EventsIn(
   return SelectEvents(table, definition, { ...BoundsOf(range), filter: [] });
 }
 
+/**
+ * Some events of a range, by their ids. Given ids alone, MongoDB may read every
+ * event of the partition.
+ */
+export function EventsOf(
+  { table, definition }: EventSource,
+  ids: string[],
+  { from, to }: TimeRange,
+): Selection<EventRow> {
+  return table.getAll(ids).filter((event) => {
+    const time = event.key(definition.timeField).cast<Date>();
+    return time.ge(new Date(from)).and(time.lt(new Date(to)));
+  });
+}
+
 /** When the first event of a range happened. */
 export async function FirstEventIn(
   source: EventSource,

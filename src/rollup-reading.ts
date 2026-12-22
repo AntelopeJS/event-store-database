@@ -127,8 +127,13 @@ export class RollupReading {
   ): Promise<RollupRow[]> {
     const starts = StartsIn(range, lengthMs);
     if (starts.length === 0) return [];
-    const found = await this.spans
-      .getAll(starts.map((start) => this.idOf(start, lengthMs)))
+    const found = await NotesIn(
+      this.spans,
+      this.source.partition,
+      range,
+      this.rollup.name,
+    )
+      .filter((span) => span.key("lengthMs").eq(lengthMs))
       .run();
     const known = new Map(found.map((span) => [span.start.getTime(), span]));
     const rows: RollupRow[][] = [];

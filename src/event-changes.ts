@@ -148,7 +148,8 @@ export class EventChanges {
     const stale = found.flatMap(({ _id, start, basis }) =>
       basis === stateOf(dayOf(start)).basis ? [] : _id,
     );
-    if (stale.length > 0) await spans.getAll(stale).delete().run();
+    if (stale.length === 0) return;
+    await NotesIn(spans.getAll(stale), partition, range).delete().run();
   }
 
   /** Deletes what older changes leave behind. Call it once a night. */

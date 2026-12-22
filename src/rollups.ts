@@ -17,12 +17,13 @@ import {
   EachEventIn,
   type EventSource,
   EventsIn,
+  EventsOf,
   FirstEventIn,
   TimeOf,
 } from "./event-source";
 import type { EventRow } from "./event-table";
 import { PlainOf } from "./event-values";
-import { type CheckTurn, DeleteRows, KeptRows } from "./kept-rows";
+import { ChangeInParts, type CheckTurn, KeptRows } from "./kept-rows";
 import { RollupReading } from "./rollup-reading";
 import { Rollup } from "./rollup-rows";
 import { DAY, Overlap, RangeOf, StartOf, type TimeRange } from "./time-range";
@@ -218,18 +219,18 @@ export class Rollups {
     day: TimeRange,
     { notes, checkTurn }: WritingTurn,
   ): Promise<void> {
-    const { partition, table, definition } = source;
+    const { partition, definition } = source;
     const counting = Object.keys(definition.rollups ?? {}).map((name) => {
       const rollup = rollupOf(source, name);
       return { rollup, rows: rollup.gathered() };
     });
-    const ids: string[] = [];
+    const counted: { _id: string; at: number }[] = [];
     await EachEventIn(
       source,
       day,
       ["_id", ...counting.flatMap(({ rollup }) => rollup.columns)],
       (event) => {
-        ids.push(event._id);
+        counted.push({ _id: event._id, at: TimeOf(source, event) });
         for (const { rollup, rows } of counting) rows.add(rollup.rowOf(event));
       },
     );
@@ -238,7 +239,9 @@ export class Rollups {
       const kept = keptRowsOf(notes, source, rollup);
       await kept.insertMissing(rows, day, epoch, checkTurn);
     }
-    await DeleteRows(table, ids, checkTurn);
+    await ChangeInParts(counted, checkTurn, (ids, range) =>
+      EventsOf(source, ids, range).delete().run(),
+    );
     await NotesIn(notes.table("counted_spans"), partition, day).delete().run();
   }
 

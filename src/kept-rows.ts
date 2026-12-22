@@ -23,15 +23,19 @@ export type CheckTurn = () => void;
 const ROWS_PER_INSERT = 250;
 const IDS_PER_QUERY = 1000;
 
-/** Deletes rows by their ids, a part at a time. */
-export async function DeleteRows<Row extends { _id: string }>(
-  table: Table<Row>,
-  ids: readonly string[],
+/** Changes stored rows by their ids, a part at a time, the oldest first. */
+export async function ChangeInParts(
+  rows: readonly { _id: string; at: number }[],
   checkTurn: CheckTurn,
+  change: (ids: string[], range: TimeRange) => Promise<number>,
 ): Promise<void> {
-  for (const chunk of ChunksOf(ids, IDS_PER_QUERY)) {
+  const inOrder = [...rows].sort((left, right) => left.at - right.at);
+  for (const part of ChunksOf(inOrder, IDS_PER_QUERY)) {
     checkTurn();
-    await table.getAll(chunk).delete().run();
+    await change(
+      part.map(({ _id }) => _id),
+      { from: part[0].at, to: part[part.length - 1].at + 1 },
+    );
   }
 }
 
@@ -126,23 +130,22 @@ export class KeptRows {
       from: starts[0],
       to: starts[starts.length - 1] + 1,
     }).run();
-    const replaced = new Map<string, string[]>();
+    const replaced = new Map<string, KeptRow[]>();
     for (const kept of known) {
       const key = RowKey(this.rollup.unnamed(kept));
-      replaced.set(key, [...(replaced.get(key) ?? []), kept._id]);
+      replaced.set(key, [...(replaced.get(key) ?? []), kept]);
     }
-    const surplus: string[] = [];
+    const surplus: KeptRow[] = [];
     const notes = rows.map((row) => {
-      const [id = this.idOf(row, epoch), ...others] =
-        replaced.get(RowKey(row)) ?? [];
+      const [first, ...others] = replaced.get(RowKey(row)) ?? [];
       surplus.push(...others);
-      return this.noteOf(id, row);
+      return this.noteOf(first?._id ?? this.idOf(row, epoch), row);
     });
     for (const batch of ChunksOf(notes, ROWS_PER_INSERT)) {
       checkTurn();
       await this.table.insert(batch, { conflict: "replace" }).run();
     }
-    await DeleteRows(this.table, surplus, checkTurn);
+    await this.delete(surplus, checkTurn);
   }
 
   /** Changes groups in place. Rows that then share a bucket and groups add up. */
@@ -151,28 +154,32 @@ export class KeptRows {
     groups: Record<string, PlainValue>,
     checkTurn: CheckTurn,
   ): Promise<void> {
-    for (const chunk of ChunksOf(
-      rows.map(({ _id }) => _id),
-      IDS_PER_QUERY,
-    )) {
-      checkTurn();
-      await this.table
-        .getAll(chunk)
-        .update((row) => ({ groups: row.key("groups").merge(groups) }))
-        .run();
-    }
-  }
-
-  async delete(rows: readonly KeptRow[], checkTurn: CheckTurn): Promise<void> {
-    await DeleteRows(
-      this.table,
-      rows.map(({ _id }) => _id),
-      checkTurn,
+    await this.changeInParts(rows, checkTurn, (part) =>
+      part.update((row) => ({ groups: row.key("groups").merge(groups) })).run(),
     );
   }
 
-  private in(range: TimeRange): Selection<KeptRow> {
-    return NotesIn(this.table, this.partition, range, this.rollup.name);
+  async delete(rows: readonly KeptRow[], checkTurn: CheckTurn): Promise<void> {
+    await this.changeInParts(rows, checkTurn, (part) => part.delete().run());
+  }
+
+  private changeInParts(
+    rows: readonly KeptRow[],
+    checkTurn: CheckTurn,
+    change: (part: Selection<KeptRow>) => Promise<number>,
+  ): Promise<void> {
+    return ChangeInParts(
+      rows.map(({ _id, start }) => ({ _id, at: start.getTime() })),
+      checkTurn,
+      (ids, range) => change(this.in(range, this.table.getAll(ids))),
+    );
+  }
+
+  private in(
+    range: TimeRange,
+    rows: Selection<KeptRow> = this.table,
+  ): Selection<KeptRow> {
+    return NotesIn(rows, this.partition, range, this.rollup.name);
   }
 
   private gathered(rows: readonly KeptRow[]): RollupRows {

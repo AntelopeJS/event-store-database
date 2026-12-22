@@ -2,7 +2,6 @@ import {
   Schema,
   type SchemaInstance,
   type Selection,
-  type Table,
 } from "@antelopejs/interface-database";
 import type {
   EventPartition,
@@ -134,15 +133,20 @@ export function Bookkeeping(): () => Promise<Notes> {
   };
 }
 
-/** The notes on the rollups of a partition whose hour or day starts in a range. */
+/**
+ * The notes on the rollups of a partition whose hour or day starts in a range.
+ *
+ * @param notes A table, or some notes by their ids. Given ids alone, MongoDB may
+ * read the notes of every partition
+ */
 export function NotesIn<Note extends NoteOfRollup>(
-  table: Table<Note>,
+  notes: Selection<Note>,
   { stream, tenantId = "" }: EventPartition,
   range: TimeRange,
   rollup?: string,
 ): Selection<Note> {
   const { from, to } = BoundsOf(range);
-  return table.filter((row) => {
+  return notes.filter((row) => {
     const note = row.cast<NoteOfRollup>();
     const ofPartition = note
       .key("stream")
