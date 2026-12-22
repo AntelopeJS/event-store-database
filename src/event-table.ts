@@ -53,6 +53,7 @@ export function EventTableOf({
   const filtered = Object.keys(fields).filter(
     (name) =>
       fields[name].filterable &&
+      fields[name].index !== false &&
       fields[name].type !== "json" &&
       name !== timeField,
   );
