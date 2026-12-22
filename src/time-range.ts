@@ -27,6 +27,17 @@ export function RangeOf({
   };
 }
 
+/** The whole days that a selection reaches. */
+export function DaysOf({
+  from,
+  to,
+}: Pick<EventSelection, "from" | "to">): TimeRange {
+  return {
+    from: StartOf(RangeOf({ from }).from, DAY),
+    to: to ? StartOf(to.getTime() + DAY - 1, DAY) : Number.POSITIVE_INFINITY,
+  };
+}
+
 export function Overlap(left: TimeRange, right: TimeRange): TimeRange {
   return {
     from: Math.max(left.from, right.from),

@@ -26,8 +26,16 @@ import type { EventRow } from "./event-table";
 import { PlainOf } from "./event-values";
 import { ChangeInParts, type CheckTurn, KeptRows } from "./kept-rows";
 import { RollupReading } from "./rollup-reading";
-import { Rollup } from "./rollup-rows";
-import { DAY, Overlap, RangeOf, StartOf, type TimeRange } from "./time-range";
+import { Rollup, type RollupRow } from "./rollup-rows";
+import { SharedRuns } from "./shared-runs";
+import {
+  DAY,
+  DaysOf,
+  Overlap,
+  RangeOf,
+  StartOf,
+  type TimeRange,
+} from "./time-range";
 import { InTurn } from "./turns";
 
 interface WritingTurn {
@@ -55,6 +63,7 @@ function keptRowsOf(
  */
 export class Rollups {
   private readonly changes: EventChanges;
+  private readonly readings = new SharedRuns<readonly RollupRow[]>();
 
   constructor(private readonly open: () => Promise<Notes>) {
     this.changes = new EventChanges(open);
@@ -77,8 +86,17 @@ export class Rollups {
   ): Promise<EventAggregateRow[]> {
     const rollup = rollupOf(source, selection.rollup);
     const notes = await this.open();
-    const reading = new RollupReading(notes, this.changes, source, rollup);
-    const rows = await reading.rows(selection);
+    const days = DaysOf(selection);
+    const key = PartitionKey(
+      source.partition,
+      rollup.name,
+      rollup.signature,
+      days.from,
+      days.to,
+    );
+    const rows = await this.readings.run(key, () =>
+      new RollupReading(notes, this.changes, source, rollup).rows(days),
+    );
     return rollup.answer(rows.filter(rollup.selector(selection)), request);
   }
 
