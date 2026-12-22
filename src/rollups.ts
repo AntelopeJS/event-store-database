@@ -141,8 +141,8 @@ export class Rollups {
   }
 
   /**
-   * Rewrites events, then the kept rows that the rewrite reaches. No figure
-   * changes with a field that no rollup reads.
+   * Rewrites events, then the kept rows that the rewrite reaches. It leaves every
+   * stored figure as it is when no rollup reads a field of `set`.
    */
   async rewrite(
     source: EventSource,

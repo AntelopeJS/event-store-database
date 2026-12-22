@@ -70,7 +70,6 @@ export class RollupReading {
     return [...counted.filter((row) => !replaced.has(RowKey(row))), ...kept];
   }
 
-  /** What the events give. Rows that share a bucket and groups add up. */
   private async countedRows(wanted: TimeRange): Promise<RollupRow[]> {
     const first = await FirstEventIn(this.source, wanted);
     if (first === undefined) return [];
@@ -100,7 +99,6 @@ export class RollupReading {
     ];
   }
 
-  /** The kept rows. Those that share a bucket and groups add up. */
   private async keptRows(wanted: TimeRange): Promise<RollupRow[]> {
     const first = await this.kept.firstStart(wanted);
     if (first === undefined) return [];

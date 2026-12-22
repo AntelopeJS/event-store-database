@@ -43,15 +43,18 @@ export interface CountedSpan extends NoteOfRollup {
   origin: RowOrigin;
   /** The length of an hour or of a day. */
   lengthMs: number;
-  /** The declaration of the rollup the rows were counted for. */
+  /** The declaration of the rollup the rows were read for. */
   signature: string;
-  /** The changes the rows were counted after. They hold only while there is no other. */
+  /** The changes the rows were read after. They hold only while there is no other. */
   basis: string;
   /** The rows, as JSON. */
   rows: string;
 }
 
-/** A change of what spans may hold already: the events or the kept rows of one day, or all of a partition. */
+/**
+ * The last change of what spans may hold already: the events or the kept rows of
+ * one day, or all of a partition. The name in the ids of kept rows has a row too.
+ */
 export interface EventChange {
   _id: string;
   stream: string;

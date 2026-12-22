@@ -70,10 +70,10 @@ export type StateOfDay = (day: number) => DayState;
 /**
  * Tells the instances of the project which figures to count or read again.
  *
- * A change is written down before the events or the kept rows change, and figures
- * name the changes they were read after. So a figure read before a change, or
- * during it, is never taken for a right one, wherever the instance that made the
- * change stopped.
+ * A change of what stored figures may hold is written down before it is made, and
+ * figures name the changes they were read after. So a figure read before a change,
+ * or during it, is never taken for a right one, wherever the instance that made
+ * the change stopped.
  */
 export class EventChanges {
   private readonly written = new Map<string, number>();
@@ -124,8 +124,8 @@ export class EventChanges {
   }
 
   /**
-   * Names the time since a purge or a rewrite last changed a rollup of a
-   * partition. Nothing keeps the name of the time before.
+   * A name for the ids of kept rows. A purge changes it, and so does a rewrite of
+   * a field that a rollup reads. Nothing keeps the name before.
    */
   async epochOf(partition: EventPartition): Promise<string> {
     const _id = PartitionKey(partition, EPOCH);
