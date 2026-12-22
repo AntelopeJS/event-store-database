@@ -1,4 +1,4 @@
-import type { Selection, ValueProxy } from "@antelopejs/interface-database";
+import { type Selection, ValueProxy } from "@antelopejs/interface-database";
 import type {
   EventAggregateRequest,
   EventAggregateRow,
@@ -29,8 +29,16 @@ function isDate({ fields }: EventStreamSchema, path: string): boolean {
   return Object.hasOwn(fields, path) && fields[path].type === "date";
 }
 
-function epochAt(row: RowProxy, path: string): ValueProxy<number> {
-  return ValueAt(row, path).cast<Date>().epoch().mul(MS_PER_SECOND).round();
+function epochOf(value: ValueProxy<EpochOrScalar>): ValueProxy<number> {
+  return value.cast<Date>().epoch().mul(MS_PER_SECOND).round();
+}
+
+function readingOf(
+  value: ValueProxy<EpochOrScalar>,
+  schema: EventStreamSchema,
+  path: string,
+): ValueProxy<EpochOrScalar> {
+  return isDate(schema, path) ? epochOf(value).cast<EpochOrScalar>() : value;
 }
 
 function readingAt(
@@ -38,9 +46,7 @@ function readingAt(
   schema: EventStreamSchema,
   path: string,
 ): ValueProxy<EpochOrScalar> {
-  return isDate(schema, path)
-    ? epochAt(row, path).cast<EpochOrScalar>()
-    : ValueAt(row, path);
+  return readingOf(ValueAt(row, path), schema, path);
 }
 
 function groupOf(
@@ -49,7 +55,7 @@ function groupOf(
   group: EventGroupRequest,
 ): ValueProxy<EpochOrScalar> {
   if ("path" in group) return readingAt(row, schema, group.path);
-  return epochAt(row, schema.timeField)
+  return epochOf(ValueAt(row, schema.timeField))
     .sub(group.origin.getTime())
     .div(group.everyMs)
     .floor()
@@ -89,35 +95,38 @@ function figureOf(
     : value;
 }
 
-function countedField(
+function groupedColumn(
   schema: EventStreamSchema,
-  { groups, measures }: EventAggregateRequest,
+  groups: readonly EventGroupRequest[],
 ): string | undefined {
   const [group] = groups;
   if (groups.length !== 1 || !("path" in group)) return undefined;
-  const { path } = group;
-  const isPlain =
-    Object.hasOwn(schema.fields, path) &&
-    !isDate(schema, path) &&
-    !HoldsJson(schema, path);
-  return isPlain && measures.every(({ op }) => op === "count")
-    ? path
-    : undefined;
+  return HoldsJson(schema, group.path) ? undefined : group.path;
 }
 
-async function countBy(
+async function computeByColumn(
   selected: Selection<EventRow>,
-  field: string,
-  { measures }: EventAggregateRequest,
+  schema: EventStreamSchema,
+  column: string,
+  measures: readonly EventMeasureRequest[],
 ): Promise<ComputedGroup[]> {
-  const counted = await selected
-    .group(field, (events, value) => ({ value, count: events.count() }))
-    .cast<{ value: EpochOrScalar; count: number }>()
+  return selected
+    .group(column, (events, value) => ({
+      group: [readingOf(value.cast<EpochOrScalar>(), schema, column)],
+      figures: measures.map((measure) => {
+        if (measure.op === "count") return events.count();
+        const { op, path } = measure;
+        return HoldsJson(schema, path)
+          ? events.map((row) => ValueAt(row, path))[op]()
+          : readingOf(
+              ValueProxy.constant(events[op](path)).cast<EpochOrScalar>(),
+              schema,
+              path,
+            );
+      }),
+    }))
+    .cast<ComputedGroup>()
     .run();
-  return counted.map(({ value, count }) => ({
-    group: [value],
-    figures: measures.map(() => count),
-  }));
 }
 
 async function compute(
@@ -125,9 +134,11 @@ async function compute(
   schema: EventStreamSchema,
   request: EventAggregateRequest,
 ): Promise<ComputedGroup[]> {
-  const field = countedField(schema, request);
-  if (field !== undefined) return countBy(selected, field, request);
   const { groups, measures } = request;
+  const column = groupedColumn(schema, groups);
+  if (column !== undefined) {
+    return computeByColumn(selected, schema, column, measures);
+  }
   const readings = selected
     .map((row) => ({
       group: groups.map((group) => groupOf(row, schema, group)),
