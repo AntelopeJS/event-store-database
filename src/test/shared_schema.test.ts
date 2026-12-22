@@ -12,7 +12,7 @@ import {
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
 import { auditStream } from "./helpers/audit-stream";
-import { listingOf, neighbourTables } from "./helpers/database";
+import { goneSince, listingOf, neighbourTables } from "./helpers/database";
 import {
   AUDIT_ROWS,
   NEIGHBOUR_ROWS,
@@ -20,13 +20,9 @@ import {
   SHARED,
   WORKSPACES,
 } from "./helpers/previous-rows";
+import { testDatabase } from "./helpers/test-database";
 
 const [WORKSPACE] = WORKSPACES;
-
-async function goneSince(previous: string[], schema: string) {
-  const current = new Set(await listingOf(schema));
-  return previous.filter((line) => !current.has(line));
-}
 
 describe("a schema shared with another module", () => {
   let tables: SchemaDefinition;
@@ -82,10 +78,12 @@ describe("a schema shared with another module", () => {
       @EventField("boolean") declare action: boolean;
     }
 
-    await assert.rejects(
-      GetEventStream(Mistyped, WORKSPACE).count(),
-      /the database refuses its table/,
-    );
+    const counted = GetEventStream(Mistyped, WORKSPACE).count();
+    if ((await testDatabase()).fitsTables) {
+      await assert.rejects(counted, /the database refuses its table/);
+    } else {
+      assert.equal(await counted, AUDIT_ROWS.length);
+    }
     assert.deepEqual(await neighbourRows(owner), NEIGHBOUR_ROWS);
     assert.deepEqual(await listingOf(id), previous);
     internal.streams.unregister(stream);

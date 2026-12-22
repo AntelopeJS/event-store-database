@@ -6,26 +6,25 @@ import type {
   EventStreamSchema,
 } from "@antelopejs/interface-event-store";
 
-import { Meets } from "./conditions";
+import { EARLIEST, Meets } from "./conditions";
 import type { EventRow } from "./event-table";
 
 type EventRange = Pick<EventSelection, "from" | "to" | "filter">;
 
-const EARLIEST = new Date("0001-01-01T00:00:00.000Z");
 const LATEST = new Date("9999-12-31T23:59:59.999Z");
 const NEXT_MILLISECOND = 1;
 
 export function SelectEvents(
   table: Table<EventRow>,
-  { timeField }: EventStreamSchema,
+  schema: EventStreamSchema,
   { from, to, filter }: EventRange,
 ): Selection<EventRow> {
   const ranged =
     from || to
-      ? table.between(timeField, from ?? EARLIEST, to ?? LATEST)
+      ? table.between(schema.timeField, from ?? EARLIEST, to ?? LATEST)
       : table;
   return filter.reduce<Selection<EventRow>>(
-    (rows, condition) => rows.filter((row) => Meets(row, condition)),
+    (rows, condition) => rows.filter((row) => Meets(row, schema, condition)),
     ranged,
   );
 }

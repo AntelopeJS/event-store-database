@@ -27,7 +27,12 @@ Modules write audit trails, request logs and tracking events through the [event 
 This package requires Node.js `>=22`.
 <!-- antelopejs-docs-node:end -->
 
-The project also needs a module that provides `@antelopejs/interface-database`, such as [`@antelopejs/postgres`](https://github.com/AntelopeJS/postgres). The conformance suite of the event store runs against PostgreSQL only. The other database modules are untested.
+The project also needs a module that provides `@antelopejs/interface-database`. The conformance suite of the event store runs against two of them:
+
+- [`@antelopejs/postgres`](https://github.com/AntelopeJS/postgres).
+- [`@antelopejs/mongodb`](https://github.com/AntelopeJS/mongodb), from the first release with the chained `orderBy` fix. An older release returns events of the same date in no fixed order.
+
+The other database modules are untested.
 
 ## Install
 
@@ -86,12 +91,35 @@ A table has these indexes, for a time field named `at`:
 
 - `at` serves time ranges and the nightly purge.
 - `at_id` serves pages ordered by date.
-- `<field>_at` serves each `@Filterable()` field that is not `json`.
+- `<field>_at` serves each `@Filterable()` field, unless it is `json` or marked `@Filterable({ index: false })`.
 - Each group of fields in the `indexes` option of the stream gives one index, named by its fields: `["table", "recordId"]` gives `table_recordId`.
 
 When reads filter on a group and want the newest events first, end the group with the time field, as in `["table", "recordId", "at"]`. PostgreSQL then reads the page from the index in order.
 
 The module defines the table of a stream at the first call on it, and `@antelopejs/postgres` then builds the missing indexes in the background. `@antelopejs/postgres` skips a build while another one runs on the same schema. The indexes it skipped are built at the next start of the project.
+
+### Long texts
+
+**PostgreSQL refuses an insert when an indexed text still takes more than about 2,700 bytes once compressed.** The `append` call rejects, and the events of that insert are not stored. MongoDB has no such limit.
+
+Mark a field that holds free text, such as an error message, with `@Filterable({ index: false })`. Reads still filter and sort on it, without the help of an index.
+
+A stream that gains the mark keeps its events:
+
+- `@antelopejs/postgres` drops the old index in the background, after the first call on the stream. A long text is refused until then.
+- `@antelopejs/mongodb` never drops an index. The old one only takes space. To remove it, run this in `mongosh`, here for the field `errorMessage` of the stream `failures`:
+
+```js
+db.getCollection("event-store__failures").dropIndex("errorMessage_at__i");
+```
+
+The collection is named `<schema>__<stream>`, and the index `<field>_<time field>__i`.
+
+### Sorted pages
+
+A page sorted by date reads only its own rows. PostgreSQL also reads a page sorted by another indexed field from the index of that field.
+
+On MongoDB, a page sorted by another field reads every event that matches: 315 ms on 200,000 events, and 4.5 ms over a range of one day. Give such a read a date range to keep it fast.
 
 ## Take over an existing table
 
@@ -103,9 +131,11 @@ Taking a table over changes its indexes, because `@antelopejs/postgres` drops th
 - **A field that is not `@Filterable()` loses its index.**
 - A compound index stays as it is when `indexes` lists its fields in the same order. Otherwise it is dropped.
 
+`@antelopejs/mongodb` drops none, so the table keeps its old indexes beside the new ones.
+
 While another module still declares the table, that declaration wins. This module then reads and writes the table and changes none of its columns or indexes.
 
-If a field has another type than its column, the database refuses the table. Every call on that stream rejects, and the other tables of the schema keep working.
+If a field has another type than its column, PostgreSQL refuses the table. Every call on that stream rejects, and the other tables of the schema keep working. MongoDB has no column types, so reads return the values as they are stored.
 
 ## Retention
 
@@ -127,11 +157,17 @@ The purge finds the workspaces of a stream among the instances of its schema. An
 
 ## Contributing
 
-`pnpm test` runs the tests of this repository and the conformance suite of the interface. It starts PostgreSQL with Testcontainers, so it needs Docker. To use a server you already run, set `PG_TEST_URL`. The tests drop and create the database `event_store_database_test` on it:
+`pnpm test` runs the tests of this repository and the conformance suite of the interface, first on PostgreSQL and then on MongoDB. It starts PostgreSQL with Testcontainers, so it needs Docker. It downloads MongoDB and starts it as a replica set.
+
+To use servers you already run, set `PG_TEST_URL` and `MONGO_TEST_URL`. The tests drop and create the database `event_store_database_test` on each:
 
 ```bash
-PG_TEST_URL=postgres://postgres:postgres@localhost:5432/postgres pnpm test
+PG_TEST_URL=postgres://postgres:postgres@localhost:5432/postgres \
+MONGO_TEST_URL="mongodb://localhost:27017/?replicaSet=rs0" \
+pnpm test
 ```
+
+After a build, `pnpm run test:mongodb` runs the tests on MongoDB alone.
 
 The tests write rows with the table declarations of `@antelopejs/dms` and `@antelopejs/dms-api`. Keep both at a version that still declares its log table.
 

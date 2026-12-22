@@ -2,8 +2,6 @@ import path from "node:path";
 import { Schema } from "@antelopejs/interface-database";
 import { RegisterSchema } from "@antelopejs/interface-database-decorators";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
-import * as postgres from "@antelopejs/postgres";
-import { WaitForAllIndexes } from "@antelopejs/postgres/dist/implementations/database/schema";
 
 import {
   AUDIT_ROWS,
@@ -13,6 +11,7 @@ import {
   SHARED,
   WORKSPACES,
 } from "./previous-rows";
+import { testDatabase } from "./test-database";
 
 const DMS = path.dirname(require.resolve("@antelopejs/dms/package.json"));
 const DMS_API = path.dirname(
@@ -51,7 +50,8 @@ async function writeShared(
  * this module starts, like an upgraded project, without any of these schemas.
  */
 async function writePreviousRelease(url: string): Promise<void> {
-  await postgres.construct({ url });
+  const database = await testDatabase();
+  await database.connect(url);
   const tenants = await registerTables("dms-tenant", [
     path.join(DMS, "dist/db/tables/auditEvents.table.js"),
     path.join(DMS, "dist/db/tables/mcpActionProposals.table.js"),
@@ -74,8 +74,7 @@ async function writePreviousRelease(url: string): Promise<void> {
   for (const shared of Object.values(SHARED)) {
     await writeShared(tenants.definition, shared);
   }
-  await WaitForAllIndexes();
-  await postgres.destroy();
+  await database.disconnect();
 }
 
 void writePreviousRelease(process.argv[2]);
