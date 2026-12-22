@@ -145,7 +145,7 @@ Three changes make a read count stored days again:
 - A `purge` runs, or a `rewrite` of a field that a rollup of the stream groups on, filters on or computes from. The next read counts every day of that workspace again.
 - You add a figure to the rollup. The next read counts every day again.
 
-A `restore`, the nightly purge and a `rewrite` of any other field leave the stored days as they are. So a member erased from a field that no rollup reads slows no read down.
+A `restore`, and a `rewrite` of any other field, leave the counts of the stored days as they are. So erasing a member from a field that no rollup reads slows no read down.
 
 A read loads one row for each group and each hour or day of its range, so group on values that repeat. Once they are stored, 18,250 rows, which are 365 days of 50 routes, take 69 ms on PostgreSQL and 88 ms on MongoDB. A day whose rows take more than 4 MB as JSON, about 20,000 groups with 26 figures, is not stored, and every read counts it.
 

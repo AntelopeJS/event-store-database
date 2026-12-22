@@ -51,7 +51,7 @@ export interface CountedSpan extends NoteOfRollup {
   rows: string;
 }
 
-/** That events or kept rows which spans may hold already have changed: those of one day, or all those of a partition. */
+/** A change of what spans may hold already: the events or the kept rows of one day, or all of a partition. */
 export interface EventChange {
   _id: string;
   stream: string;

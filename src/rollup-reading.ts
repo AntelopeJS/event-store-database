@@ -101,22 +101,23 @@ export class RollupReading {
   private async keptRows(wanted: TimeRange): Promise<RollupRow[]> {
     const first = await this.kept.firstStart(wanted);
     if (first === undefined) return [];
-    const tomorrow = StartOf(Date.now(), DAY) + DAY;
-    const oldest = tomorrow - LONGEST_STORED_MS;
+    const today = StartOf(Date.now(), DAY);
+    const oldest = today - LONGEST_STORED_MS;
     const { to } = wanted;
     const from = StartOf(first, DAY);
-    const stored = Overlap({ from, to }, { from: oldest, to: tomorrow });
+    const ended = Overlap({ from, to }, { from: oldest, to: today });
 
     const stateOf = await this.changes.statesOf(
       this.source.partition,
       "kept_rows",
-      StartsIn(stored, DAY),
+      StartsIn(ended, DAY),
     );
     return [
       ...(await this.kept.rowsIn({ from, to: Math.min(to, oldest) })),
-      ...(await this.storedOrRead(KEPT_ROWS_BY_DAY, stored, stateOf, (days) =>
+      ...(await this.storedOrRead(KEPT_ROWS_BY_DAY, ended, stateOf, (days) =>
         this.readDays(days, (range) => this.kept.rowsIn(range)),
       )),
+      ...(await this.kept.rowsIn({ from: Math.max(from, today), to })),
     ];
   }
 

@@ -124,8 +124,8 @@ export class EventChanges {
   }
 
   /**
-   * Names the time since the last purge or rewrite of a partition. Nothing keeps
-   * the name of the time before.
+   * Names the time since a purge or a rewrite last changed a rollup of a
+   * partition. Nothing keeps the name of the time before.
    */
   async epochOf(partition: EventPartition): Promise<string> {
     const _id = PartitionKey(partition, EPOCH);
