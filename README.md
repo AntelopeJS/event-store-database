@@ -141,6 +141,8 @@ The `aggregate` rows add up 22 calls: one for the 5 plain figures, and one for e
 
 On 2 million events in 30 days, with 25 figures, the first read takes 1.7 s on PostgreSQL.
 
+**Reads of the same days of a rollup share one count when one instance gets them together.** A read that arrives while a count runs waits for its end, ten seconds at most, then shares the next count with the others that wait. So a read never misses an event stored before it. With 158,000 new events, 11 reads together take 2.5 s on PostgreSQL and 2.0 s on MongoDB, about as long as one.
+
 Three changes make a read count stored days again:
 
 - An event arrives more than two and a half minutes after its hour ended. Every read counts the day of that event again, until about five minutes after the last such event.
