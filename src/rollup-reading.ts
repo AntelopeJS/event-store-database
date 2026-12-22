@@ -1,5 +1,3 @@
-import type { EventRollupSelection } from "@antelopejs/interface-event-store";
-
 import { type CountedSpan, type Notes, NotesIn } from "./bookkeeping";
 import {
   type EventChanges,
@@ -16,7 +14,6 @@ import {
   HOUR,
   JoinedDays,
   Overlap,
-  RangeOf,
   StartOf,
   StartsIn,
   type TimeRange,
@@ -53,15 +50,11 @@ export class RollupReading {
   }
 
   /**
-   * The rows of the days of a selection. An event goes only once its row is kept,
-   * so the kept rows are read last. Each takes the place of what the events give
-   * for its bucket and groups.
+   * The rows of whole days. An event goes only once its row is kept, so the kept
+   * rows are read last. Each takes the place of what the events give for its
+   * bucket and groups.
    */
-  async rows({ from, to }: EventRollupSelection): Promise<RollupRow[]> {
-    const wanted = {
-      from: StartOf(RangeOf({ from }).from, DAY),
-      to: to ? StartOf(to.getTime() + DAY - 1, DAY) : Infinity,
-    };
+  async rows(wanted: TimeRange): Promise<RollupRow[]> {
     const counted = await this.countedRows(wanted);
     const kept = await this.keptRows(wanted);
     const countedBuckets = new Set(counted.map(({ start }) => start));
