@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { Schema, type Table } from "@antelopejs/interface-database";
+import { Schema } from "@antelopejs/interface-database";
 import type {
   EventPartition,
   EventStreamDefinition,
@@ -9,15 +9,13 @@ import type {
   TableDefinition,
 } from "@antelopejs/interface-database/schema";
 
+import type { EventSource } from "./event-source";
 import { type EventRow, EventTableOf, IsEventTable } from "./event-table";
-import type { EventStreams } from "./streams";
+import type { AdmittedStream, EventStreams } from "./streams";
 
 type EventSchema = Schema<Record<string, EventRow>>;
 
-type TableWork<Result> = (
-  table: Table<EventRow>,
-  definition: EventStreamDefinition,
-) => Promise<Result>;
+type SourceWork<Result> = (source: EventSource) => Promise<Result>;
 
 const EVENTS_SCHEMA = "event-store";
 
@@ -91,12 +89,13 @@ export class EventSchemas {
   /** Runs `work` on the table that holds a partition, once its workspace is listed. */
   async withNewTable<Result>(
     { stream, tenantId }: EventPartition,
-    work: TableWork<Result>,
+    work: SourceWork<Result>,
   ): Promise<Result> {
-    return this.withSchema(stream, async (schema, definition) => {
-      const instance = tenantId ?? definition.storedIn?.instance;
+    return this.withSchema(stream, async (schema, admitted) => {
+      const instance = tenantId ?? admitted.definition.storedIn?.instance;
       await this.createInstance(schema, instance);
-      return work(schema.instance(instance).table(stream), definition);
+      const table = schema.instance(instance).table(stream);
+      return work({ partition: { stream, tenantId }, table, ...admitted });
     });
   }
 
@@ -107,14 +106,15 @@ export class EventSchemas {
    */
   async withTable<Result>(
     partition: EventPartition,
-    work: TableWork<Result>,
+    work: SourceWork<Result>,
   ): Promise<Result> {
     const { stream, tenantId } = partition;
     if (tenantId === undefined) return this.withNewTable(partition, work);
     try {
-      return await this.withSchema(stream, (schema, definition) =>
-        work(schema.instance(tenantId).table(stream), definition),
-      );
+      return await this.withSchema(stream, (schema, admitted) => {
+        const table = schema.instance(tenantId).table(stream);
+        return work({ partition: { stream, tenantId }, table, ...admitted });
+      });
     } catch (error) {
       if ((await this.listInstances(stream)).includes(tenantId)) throw error;
       return this.withNewTable(partition, work);
@@ -124,6 +124,14 @@ export class EventSchemas {
   /** The workspaces known to the schema that holds a stream. */
   async listInstances(stream: string): Promise<string[]> {
     return this.withSchema(stream, (schema) => schema.listInstances().run());
+  }
+
+  /** Runs `work` on what is stored about a stream besides its events. */
+  async withStream<Result>(
+    stream: string,
+    work: (admitted: AdmittedStream) => Promise<Result>,
+  ): Promise<Result> {
+    return this.withSchema(stream, (_, admitted) => work(admitted));
   }
 
   /**
@@ -136,14 +144,12 @@ export class EventSchemas {
    */
   private async withSchema<Result>(
     stream: string,
-    work: (
-      schema: EventSchema,
-      definition: EventStreamDefinition,
-    ) => Promise<Result>,
+    work: (schema: EventSchema, admitted: AdmittedStream) => Promise<Result>,
   ): Promise<Result> {
     return this.outsideCallerContext(async () => {
       for (;;) {
-        const definition = await this.streams.admitted(stream);
+        const admitted = await this.streams.admitted(stream);
+        const { definition } = admitted;
         const schema = await this.open(schemaIdOf(definition));
         const table = tableNamed(schema.definition, stream);
         const refusal = this.refusals.get(definition);
@@ -151,7 +157,7 @@ export class EventSchemas {
         if (!table) continue;
         checkColumns(definition, table);
         try {
-          return await work(schema, definition);
+          return await work(schema, admitted);
         } catch (error) {
           if (isCurrent(schema)) throw error;
         }
@@ -171,7 +177,8 @@ export class EventSchemas {
     const streams = await this.streams.allAdmitted();
     const current = Schema.list().get(schemaId);
     const defined = current?.definition ?? {};
-    const added = streams.filter((stream) => {
+    const definitions = streams.map(({ definition }) => definition);
+    const added = definitions.filter((stream) => {
       if (schemaIdOf(stream) !== schemaId) return false;
       if (this.refusals.has(stream)) return false;
       const table = tableNamed(defined, stream.name);

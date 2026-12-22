@@ -1,7 +1,3 @@
-import {
-  IsDuplicateKeyError,
-  type Table,
-} from "@antelopejs/interface-database";
 import type {
   EventStoreProvider,
   EventValue,
@@ -10,7 +6,8 @@ import type {
 
 import { AggregateEvents } from "./aggregate";
 import type { EventSchemas } from "./event-schemas";
-import type { EventRow } from "./event-table";
+import { InsertMissing } from "./insert-missing";
+import type { Rollups } from "./rollups";
 import { ReadPage, SelectEvents } from "./selection";
 import { IsContainer, StoredEventOf } from "./stored-event";
 import type { EventStreams } from "./streams";
@@ -47,27 +44,10 @@ function* batchesOf(events: readonly StoredEvent[]): Generator<StoredEvent[]> {
   yield batch;
 }
 
-async function insertMissing(
-  table: Table<EventRow>,
-  events: readonly StoredEvent[],
-): Promise<void> {
-  try {
-    await table.insert([...events]).run();
-  } catch (error) {
-    if (!IsDuplicateKeyError(error) || error.index !== "_id") throw error;
-    const stored = await table
-      .getAll(events.map(({ _id }) => _id))
-      .pluck("_id")
-      .run();
-    const known = new Set(stored.map(({ _id }) => _id));
-    const missing = events.filter(({ _id }) => !known.has(_id));
-    if (missing.length > 0) await insertMissing(table, missing);
-  }
-}
-
 export function CreateProvider(
   streams: EventStreams,
   schemas: EventSchemas,
+  rollups: Rollups,
 ): EventStoreProvider {
   return {
     streams: {
@@ -75,25 +55,29 @@ export function CreateProvider(
       unregister: (name) => streams.unregister(name),
     },
     append: (partition, events) =>
-      schemas.withNewTable(partition, async (table) => {
-        for (const batch of batchesOf(events)) {
-          await insertMissing(table, batch);
-        }
-      }),
+      schemas.withNewTable(partition, (source) =>
+        rollups.whileAppending(source, events, async () => {
+          for (const batch of batchesOf(events)) {
+            await InsertMissing(source.table, batch, (rows) =>
+              source.table.insert(rows).run(),
+            );
+          }
+        }),
+      ),
     read: (selection, page) =>
-      schemas.withTable(selection, async (table, definition) => {
+      schemas.withTable(selection, async ({ table, definition }) => {
         const rows = await ReadPage(table, definition, selection, page);
         return rows.map((row) => StoredEventOf(row, definition, page.fields));
       }),
     count: (selection, limit) =>
-      schemas.withTable(selection, (table, definition) => {
+      schemas.withTable(selection, ({ table, definition }) => {
         const selected = SelectEvents(table, definition, selection);
         const counted =
           limit === undefined ? selected : selected.slice(0, limit);
         return counted.count().run();
       }),
     aggregate: (selection, request) =>
-      schemas.withTable(selection, (table, definition) =>
+      schemas.withTable(selection, ({ table, definition }) =>
         AggregateEvents(
           SelectEvents(table, definition, selection),
           definition,
@@ -101,23 +85,53 @@ export function CreateProvider(
         ),
       ),
     purge: (selection) =>
-      schemas.withTable(selection, async (table, definition) => {
-        await SelectEvents(table, definition, selection).delete().run();
-      }),
+      schemas.withTable(selection, (source) =>
+        rollups.purge(source, selection, async () => {
+          const { table, definition } = source;
+          await SelectEvents(table, definition, selection).delete().run();
+        }),
+      ),
     rewrite: (selection, set) =>
-      schemas.withTable(selection, async (table, definition) => {
-        await SelectEvents(table, definition, selection).update(set).run();
-      }),
+      schemas.withTable(selection, (source) =>
+        rollups.rewrite(source, selection, set, async () => {
+          const { table, definition } = source;
+          await SelectEvents(table, definition, selection).update(set).run();
+        }),
+      ),
     listStreams: async () => streams.definitions(),
     listTenants: async (stream) => {
-      const tenants: string[] = [];
+      const tenants = new Set(
+        await schemas.withStream(stream, ({ stored }) =>
+          rollups.tenants(stored),
+        ),
+      );
       for (const tenantId of await schemas.listInstances(stream)) {
-        const events = await schemas.withTable({ stream, tenantId }, (table) =>
-          table.slice(0, 1).count().run(),
+        if (tenants.has(tenantId)) continue;
+        const events = await schemas.withTable(
+          { stream, tenantId },
+          ({ table }) => table.slice(0, 1).count().run(),
         );
-        if (events > 0) tenants.push(tenantId);
+        if (events > 0) tenants.add(tenantId);
       }
-      return tenants;
+      return [...tenants];
     },
+    expireEvents: (partition, to) =>
+      schemas.withTable(partition, (source) => rollups.expire(source, to)),
+    readRollup: (selection, request) =>
+      schemas.withTable(selection, (source) =>
+        rollups.read(source, selection, request),
+      ),
+    readKeptRows: (selection, limit) =>
+      schemas.withTable(selection, (source) =>
+        rollups.readKept(source, selection, limit),
+      ),
+    writeKeptRows: (partition, rollup, rows) =>
+      schemas.withTable(partition, (source) =>
+        rollups.writeKept(source, rollup, rows),
+      ),
+    purgeKeptRows: (selection) =>
+      schemas.withTable(selection, (source) =>
+        rollups.purgeKept(source, selection),
+      ),
   };
 }
