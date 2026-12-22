@@ -83,7 +83,7 @@ Each stream has a table of its name, with one column per declared field.
 | Workspace    | `event-store`, or the one `storedIn` names | One per workspace, named by its id           |
 | Project-wide | `event-store`, or the one `storedIn` names | The default one, or the one `storedIn` names |
 
-The module keeps its own notes, the declared fields of each stream and the turn of the nightly purge, in the schema `event-store-database`.
+The module keeps its own notes in the schema `event-store-database`: the declared fields and rollups of each stream, the turn of the nightly purge, and the [figures of rollups](#rollups).
 
 ### Indexes
 
@@ -121,6 +121,50 @@ A page sorted by date reads only its own rows. PostgreSQL also reads a page sort
 
 On MongoDB, a page sorted by another field reads every event that matches: 315 ms on 200,000 events, and 4.5 ms over a range of one day. Give such a read a date range to keep it fast.
 
+## Rollups
+
+A stream can declare [rollups](https://interfaces.antelopejs.com/docs/event-store): figures for each hour or day, which stay when the events go. A stream without a rollup runs the same queries as before.
+
+### What a read costs
+
+The first read counts the events. It stores the rows of each day that ended, and of each hour of today that ended at least five minutes ago. **The next reads count only the events since then.** Here is a read of 30 days, on 200,000 events with 200 routes and 26 figures:
+
+| Read                   | PostgreSQL | MongoDB  |
+| ---------------------- | ---------- | -------- |
+| `aggregate`, per route | 1,720 ms   | 2,338 ms |
+| Rollup, the first read | 2,092 ms   | 2,165 ms |
+| Rollup, the next reads | 40 ms      | 46 ms    |
+
+Three changes make a read count stored days again:
+
+- An event arrives more than two and a half minutes after its hour ended. Every read counts the day of that event again, until about five minutes after the last such event.
+- A `purge` or a `rewrite` runs. The next read counts every day of that workspace again.
+- You add a figure to the rollup. The next read counts every day again.
+
+A read loads one row for each group and each hour or day of its range, so group on values that repeat. Once they are stored, 18,250 rows, which are 365 days of 50 routes, take 69 ms on PostgreSQL and 88 ms on MongoDB. A day whose rows take more than 4 MB as JSON, about 20,000 groups with 26 figures, is not stored, and every read counts it.
+
+### What an append costs
+
+An append of events of the current hour runs the same queries as without a rollup. An append of older events adds one small write for each of their days, at most every two and a half minutes per instance.
+
+### What retention costs
+
+The nightly purge counts the events of a day before it deletes them. Here is a purge of 130,000 events in 19 days, about 6,800 a day:
+
+| Stream           | PostgreSQL | MongoDB |
+| ---------------- | ---------- | ------- |
+| Without a rollup | 0.3 s      | 7.9 s   |
+| With a rollup    | 3.9 s      | 11.1 s  |
+
+The purge also reads the kept rows of a stream to find its workspaces, which takes 1 s for 366,000 rows on MongoDB.
+
+### What a project must know
+
+- **Keep the clocks of the instances within a minute of each other**, for example with NTP. Otherwise, a read could store the figures of an hour before its last events arrive.
+- **Back up `kept_rows` with your data.** It holds the figures whose events are gone, and nothing can compute them again. You can empty `counted_spans` at any time, and the next read counts again.
+- Retention, `purge`, `rewrite` and `restore` take turns on the rollups of a workspace. When an instance dies on its turn, the next one waits up to a minute.
+- `rewrite` erases the old name from the stored figures before it resolves. If an instance dies while it reads the rollup during that rewrite, `counted_spans` can hold the old name until the next night. No read returns it.
+
 ## Take over an existing table
 
 Name the stream after the table, and give the schema that holds it in `storedIn`. Declare each field under the name and the type of its column. The schema can hold tables of other modules: their tables, columns, indexes and rows stay as they are, whichever module starts first.
@@ -140,6 +184,8 @@ If a field has another type than its column, PostgreSQL refuses the table. Every
 ## Retention
 
 Once a night, the module reads the retention of each stream and deletes the events that are too old. A retention can be a number of days, `"forever"`, or a function that answers for each workspace. One instance of the project takes the turn of the night and the others skip it. If no instance runs at `purgeHour`, the first one to run later catches up. If a purge fails, an instance tries again six hours after it began.
+
+When the stream declares a rollup, the module takes one day at a time: it stores the figures of the day, then deletes the events it counted. If an instance dies in between, the next purge goes on from there, and no figure is lost or counted twice.
 
 The purge finds the workspaces of a stream among the instances of its schema. An instance that no module created with `createInstance` can be read, but the purge does not see it.
 
