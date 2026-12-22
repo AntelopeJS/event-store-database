@@ -10,7 +10,6 @@ import type { EventRow } from "./event-table";
 type Path = readonly string[];
 type JsonContainer = Extract<JsonValue, object>;
 
-/** What follows each first key in `paths`. */
 function byFirstKey(paths: Iterable<Path>): Map<string, Path[]> {
   const nested = new Map<string, Path[]>();
   for (const [key, ...rest] of paths) {
@@ -19,7 +18,6 @@ function byFirstKey(paths: Iterable<Path>): Map<string, Path[]> {
   return nested;
 }
 
-/** Whether a value holds other values: an object or a list of a `json` field. */
 export function IsContainer(
   value: EventValue | undefined,
 ): value is JsonContainer {

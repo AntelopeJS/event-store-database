@@ -3,7 +3,7 @@ import * as eventStore from "@antelopejs/interface-event-store";
 
 import { Bookkeeping } from "./bookkeeping";
 import { type Options, PurgeHourOf } from "./config";
-import { DefineEventSchemasAgain, EventSchemas } from "./event-schemas";
+import { RestoreEventSchemas, EventSchemas } from "./event-schemas";
 import { NightlyPurge } from "./nightly-purge";
 import { CreateProvider } from "./provider";
 import { EventStreams } from "./streams";
@@ -16,7 +16,7 @@ let purge: NightlyPurge | undefined;
 export function construct(options?: Options): void {
   const purgeHour = PurgeHourOf(options);
   const open = Bookkeeping();
-  DefineEventSchemasAgain();
+  RestoreEventSchemas();
   const streams = new EventStreams(open);
   ImplementInterface(eventStore, {
     internal: CreateProvider(streams, new EventSchemas(streams)),

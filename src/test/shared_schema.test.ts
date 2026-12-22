@@ -12,7 +12,7 @@ import {
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
 import { auditStream } from "./helpers/audit-stream";
-import { listingOf, upgradedTenantTables } from "./helpers/database";
+import { listingOf, neighbourTables } from "./helpers/database";
 import {
   AUDIT_ROWS,
   NEIGHBOUR_ROWS,
@@ -23,7 +23,6 @@ import {
 
 const [WORKSPACE] = WORKSPACES;
 
-/** What a schema had and no longer has. */
 async function goneSince(previous: string[], schema: string) {
   const current = new Set(await listingOf(schema));
   return previous.filter((line) => !current.has(line));
@@ -33,7 +32,7 @@ describe("a schema shared with another module", () => {
   let tables: SchemaDefinition;
 
   before(async () => {
-    tables = await upgradedTenantTables();
+    tables = await neighbourTables();
   });
 
   const neighbourRows = (schema: Schema) =>
@@ -95,10 +94,11 @@ describe("a schema shared with another module", () => {
   it("does not bring a deleted workspace back when its events are purged", async () => {
     const { schema: id } = SHARED.ownerFirst;
     const owner = Schema.list().get(id);
-    await owner?.destroyInstance(WORKSPACE).run();
+    await owner?.createInstance("departed").run();
+    await owner?.destroyInstance("departed").run();
 
-    await PurgeWorkspace(WORKSPACE);
+    await PurgeWorkspace("departed");
 
-    assert.deepEqual(await owner?.listInstances().run(), []);
+    assert.deepEqual(await owner?.listInstances().run(), [WORKSPACE]);
   });
 });

@@ -15,7 +15,6 @@ const EARLIEST = new Date("0001-01-01T00:00:00.000Z");
 const LATEST = new Date("9999-12-31T23:59:59.999Z");
 const NEXT_MILLISECOND = 1;
 
-/** The rows of a selection. A date range is read from the index of the time field. */
 export function SelectEvents(
   table: Table<EventRow>,
   { timeField }: EventStreamSchema,
@@ -69,7 +68,6 @@ function partsOf(
   return parts.map((part) => ({ ...range, filter: [...range.filter, part] }));
 }
 
-/** Reads the rows of a page, in its order. */
 export async function ReadPage(
   table: Table<EventRow>,
   schema: EventStreamSchema,

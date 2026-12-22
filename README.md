@@ -91,6 +91,8 @@ A table has these indexes, for a time field named `at`:
 
 When reads filter on a group and want the newest events first, end the group with the time field, as in `["table", "recordId", "at"]`. PostgreSQL then reads the page from the index in order.
 
+The module defines the table of a stream at the first call on it, and `@antelopejs/postgres` then builds the missing indexes in the background. `@antelopejs/postgres` skips a build while another one runs on the same schema. The indexes it skipped are built at the next start of the project.
+
 ## Take over an existing table
 
 Name the stream after the table, and give the schema that holds it in `storedIn`. Declare each field under the name and the type of its column. The schema can hold tables of other modules: their tables, columns, indexes and rows stay as they are, whichever module starts first.

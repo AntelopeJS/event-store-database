@@ -31,7 +31,6 @@ function tableNamed(
   return Object.hasOwn(definition, name) ? definition[name] : undefined;
 }
 
-/** Refuses a table of another module that has no column for a declared field. */
 function checkColumns(
   { name, fields }: EventStreamDefinition,
   table: TableDefinition,
@@ -46,8 +45,7 @@ function checkColumns(
   }
 }
 
-/** Resolves once the database module takes a definition, rejects when it refuses it. */
-async function taken(schema: EventSchema): Promise<EventSchema> {
+async function whenAccepted(schema: EventSchema): Promise<EventSchema> {
   await schema.listInstances().run();
   return schema;
 }
@@ -57,13 +55,11 @@ function isCurrent(schema: EventSchema): boolean {
 }
 
 /**
- * Defines the schemas that hold event tables again, as they are.
- *
- * A reload of this module takes the schemas it defined away from the database
- * module, with the tables other modules keep in them. And a database module may
- * skip the indexes of a definition that follows another closely, until the next.
+ * Defines again the schemas that held event tables before this module was
+ * reloaded. The reload took them away from the database module, with the tables
+ * other modules keep in them.
  */
-export function DefineEventSchemasAgain(): void {
+export function RestoreEventSchemas(): void {
   for (const [id, { definition }] of Schema.list()) {
     if (Object.values(definition).some(IsEventTable)) {
       new Schema(id, definition);
@@ -155,7 +151,6 @@ export class EventSchemas {
     }
   }
 
-  /** The schema with the tables of its streams, defined once for the calls that arrive together. */
   private async open(schemaId: string): Promise<EventSchema> {
     const opening =
       this.opening.get(schemaId) ??
@@ -182,7 +177,7 @@ export class EventSchemas {
       ),
     });
     try {
-      return await taken(schema);
+      return await whenAccepted(schema);
     } catch {
       return isCurrent(schema)
         ? this.defineOneByOne(schemaId, defined, added)
@@ -199,7 +194,7 @@ export class EventSchemas {
     defined: SchemaDefinition,
     added: readonly EventStreamDefinition[],
   ): Promise<EventSchema> {
-    let schema = await taken(new Schema(schemaId, defined));
+    let schema = await whenAccepted(new Schema(schemaId, defined));
     for (const stream of added) {
       if (!isCurrent(schema)) return this.define(schemaId);
       const next = new Schema(schemaId, {
@@ -207,10 +202,10 @@ export class EventSchemas {
         [stream.name]: this.tableOf(stream),
       });
       try {
-        schema = await taken(next);
+        schema = await whenAccepted(next);
       } catch (cause) {
         if (!isCurrent(next)) return this.define(schemaId);
-        schema = await taken(new Schema(schemaId, schema.definition));
+        schema = await whenAccepted(new Schema(schemaId, schema.definition));
         this.refusals.set(
           stream,
           new Error(

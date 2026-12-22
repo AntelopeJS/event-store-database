@@ -19,8 +19,7 @@ const DMS_API = path.dirname(
   require.resolve("@antelopejs/dms-api/package.json"),
 );
 
-/** Registers the tables of a DMS module as the module declares them. */
-async function schemaOf(id: string, files: string[]): Promise<Schema> {
+async function registerTables(id: string, files: string[]): Promise<Schema> {
   for (const file of files) await import(file);
   await RegisterSchema(id);
   const schema = Schema.list().get(id);
@@ -53,7 +52,7 @@ async function writeShared(
  */
 async function writePreviousRelease(url: string): Promise<void> {
   await postgres.construct({ url });
-  const tenants = await schemaOf("dms-tenant", [
+  const tenants = await registerTables("dms-tenant", [
     path.join(DMS, "dist/db/tables/auditEvents.table.js"),
     path.join(DMS, "dist/db/tables/mcpActionProposals.table.js"),
   ]);
@@ -67,7 +66,7 @@ async function writePreviousRelease(url: string): Promise<void> {
       )
       .run();
   }
-  const api = await schemaOf("dms-api", [
+  const api = await registerTables("dms-api", [
     path.join(DMS_API, "dist/db/tables/request_log.table.js"),
   ]);
   await api.createInstance().run();

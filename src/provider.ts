@@ -47,10 +47,6 @@ function* batchesOf(events: readonly StoredEvent[]): Generator<StoredEvent[]> {
   yield batch;
 }
 
-/**
- * Inserts the events whose `_id` the table does not hold. A stored event is left
- * as it is, so sending a batch again never undoes a rewrite.
- */
 async function insertMissing(
   table: Table<EventRow>,
   events: readonly StoredEvent[],
@@ -69,7 +65,6 @@ async function insertMissing(
   }
 }
 
-/** The event store on `interface-database`. */
 export function CreateProvider(
   streams: EventStreams,
   schemas: EventSchemas,

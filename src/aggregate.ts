@@ -11,13 +11,11 @@ import type {
 import { type RowProxy, ValueAt } from "./conditions";
 import type { EventRow } from "./event-table";
 
-/** A value the database computes: a date crosses as its epoch in milliseconds. */
-type Reading = EventScalar | null;
+type EpochOrScalar = EventScalar | null;
 
-/** What an aggregate reads of an event: its group, then a value per measure. */
 interface EventReadings {
-  group: Reading[];
-  [measure: string]: Reading | Reading[];
+  group: EpochOrScalar[];
+  [measure: string]: EpochOrScalar | EpochOrScalar[];
 }
 
 const MS_PER_SECOND = 1000;
@@ -34,9 +32,9 @@ function readingAt(
   row: RowProxy,
   schema: EventStreamSchema,
   path: string,
-): ValueProxy<Reading> {
+): ValueProxy<EpochOrScalar> {
   return isDate(schema, path)
-    ? epochAt(row, path).cast<Reading>()
+    ? epochAt(row, path).cast<EpochOrScalar>()
     : ValueAt(row, path);
 }
 
@@ -44,24 +42,24 @@ function groupOf(
   row: RowProxy,
   schema: EventStreamSchema,
   group: EventGroupRequest,
-): ValueProxy<Reading> {
+): ValueProxy<EpochOrScalar> {
   if ("path" in group) return readingAt(row, schema, group.path);
   return epochAt(row, schema.timeField)
     .sub(group.origin.getTime())
     .div(group.everyMs)
     .floor()
-    .cast<Reading>();
+    .cast<EpochOrScalar>();
 }
 
-function isEmpty(value: Reading | undefined): value is null | undefined {
+function isEmpty(value: EpochOrScalar | undefined): value is null | undefined {
   return value === null || value === undefined;
 }
 
 function valueOfGroup(
   schema: EventStreamSchema,
   group: EventGroupRequest,
-  value: Reading | undefined,
-): Reading {
+  value: EpochOrScalar | undefined,
+): EpochOrScalar {
   if (isEmpty(value)) return null;
   if ("everyMs" in group) {
     return new Date(group.origin.getTime() + Number(value) * group.everyMs);
@@ -72,8 +70,8 @@ function valueOfGroup(
 function figureOf(
   schema: EventStreamSchema,
   measure: EventMeasureRequest,
-  value: Reading | undefined,
-): Reading {
+  value: EpochOrScalar | undefined,
+): EpochOrScalar {
   if (isEmpty(value)) {
     return measure.op === "count" || measure.op === "sum" ? 0 : null;
   }
@@ -107,7 +105,7 @@ export async function AggregateEvents(
         op === "count" ? events.count() : events[op](String(index)),
       ),
     }))
-    .cast<{ group: Reading[]; figures: Reading[] }>()
+    .cast<{ group: EpochOrScalar[]; figures: EpochOrScalar[] }>()
     .run();
   if (groups.length === 0 && computed.length === 0) {
     computed.push({ group: [], figures: [] });

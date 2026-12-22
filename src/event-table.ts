@@ -8,7 +8,6 @@ import type {
   TableDefinition,
 } from "@antelopejs/interface-database/schema";
 
-/** An event as its table holds it. */
 export interface EventRow {
   _id: string;
   [field: string]: EventValue | undefined;

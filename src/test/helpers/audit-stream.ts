@@ -6,7 +6,6 @@ import {
   WorkspaceEvent,
 } from "@antelopejs/interface-event-store";
 
-/** Declares, as a stream, a table that DMS wrote as its audit trail. */
 export function auditStream(name: string, schema: string) {
   class AuditEvent extends WorkspaceEvent {
     @Filterable() @EventField("string") declare table: string;

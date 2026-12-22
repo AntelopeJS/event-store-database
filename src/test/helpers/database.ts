@@ -9,16 +9,15 @@ import { NEIGHBOUR_TABLE } from "./previous-rows";
 
 const DMS = path.dirname(require.resolve("@antelopejs/dms/package.json"));
 
-const COLUMNS = `
-SELECT format('column %s.%s %s', c.relname, a.attname, format_type(a.atttypid, a.atttypmod)) AS line
-FROM pg_attribute a
-JOIN pg_class c ON c.oid = a.attrelid
-WHERE c.relnamespace = $1::regnamespace AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped`;
-
-const INDEXES = `
-SELECT format('index %s, file %s', pg_get_indexdef(oid), relfilenode) AS line
-FROM pg_class
-WHERE relnamespace = $1::regnamespace AND relkind = 'i'`;
+async function queryDatabase(sql: string): Promise<{ line: string }[]> {
+  const client = new Client({ connectionString: process.env.PG_TEST_URL });
+  await client.connect();
+  try {
+    return (await client.query<{ line: string }>(sql)).rows;
+  } finally {
+    await client.end();
+  }
+}
 
 /**
  * The columns and the indexes PostgreSQL has in a schema, once index builds are
@@ -26,21 +25,20 @@ WHERE relnamespace = $1::regnamespace AND relkind = 'i'`;
  */
 export async function listingOf(schema: string): Promise<string[]> {
   await WaitForAllIndexes();
-  const client = new Client({ connectionString: process.env.PG_TEST_URL });
-  await client.connect();
-  try {
-    const { rows } = await client.query<{ line: string }>(
-      `${COLUMNS} UNION ALL ${INDEXES} ORDER BY line`,
-      [client.escapeIdentifier(schema)],
-    );
-    return rows.map(({ line }) => line);
-  } finally {
-    await client.end();
-  }
+  const rows = await queryDatabase(`
+SELECT format('column %s.%s %s', c.relname, a.attname, format_type(a.atttypid, a.atttypmod)) AS line
+FROM pg_attribute a
+JOIN pg_class c ON c.oid = a.attrelid
+WHERE c.relnamespace = '"${schema}"'::regnamespace AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped
+UNION ALL
+SELECT format('index %s, file %s', pg_get_indexdef(oid), relfilenode)
+FROM pg_class
+WHERE relnamespace = '"${schema}"'::regnamespace AND relkind = 'i'
+ORDER BY line`);
+  return rows.map(({ line }) => line);
 }
 
-/** The tenant schema as DMS declares it once its audit trail is a stream. */
-export async function upgradedTenantTables(): Promise<SchemaDefinition> {
+export async function neighbourTables(): Promise<SchemaDefinition> {
   await import(path.join(DMS, "dist/db/tables/mcpActionProposals.table.js"));
   await RegisterSchema("dms-tenant");
   const definition = Schema.list().get("dms-tenant")?.definition ?? {};

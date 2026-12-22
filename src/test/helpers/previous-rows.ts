@@ -1,13 +1,11 @@
 export const WORKSPACES = ["acme", "globex"] as const;
 
-/** The two orders in which a shared schema can be defined after an upgrade. */
 export const SHARED = {
   ownerFirst: { schema: "shared-owner-first", stream: "audit_owner_first" },
   storeFirst: { schema: "shared-store-first", stream: "audit_store_first" },
   refused: { schema: "shared-refused", stream: "audit_refused" },
 } as const;
 
-/** A table that another module keeps in the schemas of `SHARED`. */
 export const NEIGHBOUR_TABLE = "mcp_action_proposals";
 
 export const NEIGHBOUR_ROWS = [

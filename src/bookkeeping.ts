@@ -20,7 +20,6 @@ export interface PurgeTurn {
 
 const BOOKKEEPING_SCHEMA = "event-store-database";
 
-/** Declares what the module writes down for itself, apart from the events. */
 export function Bookkeeping() {
   const schema = new Schema<{ streams: StoredStream; purges: PurgeTurn }>(
     BOOKKEEPING_SCHEMA,

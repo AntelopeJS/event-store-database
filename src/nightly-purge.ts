@@ -8,7 +8,6 @@ import {
 import { ApplyEventRetention } from "@antelopejs/interface-event-store";
 
 import type { PurgeTurn } from "./bookkeeping";
-import { DefineEventSchemasAgain } from "./event-schemas";
 
 type PurgeTurns = SchemaInstance<{ purges: PurgeTurn }>;
 
@@ -18,8 +17,7 @@ const CHECK_EVERY_MS = 600_000;
 const HELD_FOR_MS = 6 * MS_PER_HOUR;
 const NOT_HELD = new Date(0);
 
-/** The turn the instances share, written when no instance has run yet. */
-async function currentTurn(purges: Table<PurgeTurn>): Promise<PurgeTurn> {
+async function findOrCreateTurn(purges: Table<PurgeTurn>): Promise<PurgeTurn> {
   const known = await purges.get(NIGHTLY).run();
   if (known) return known;
   const first = { _id: NIGHTLY, revision: randomUUID(), heldUntil: NOT_HELD };
@@ -28,7 +26,7 @@ async function currentTurn(purges: Table<PurgeTurn>): Promise<PurgeTurn> {
     return first;
   } catch (error) {
     if (!IsDuplicateKeyError(error)) throw error;
-    return currentTurn(purges);
+    return findOrCreateTurn(purges);
   }
 }
 
@@ -64,7 +62,7 @@ export class NightlyPurge {
       .toISOString()
       .slice(0, "YYYY-MM-DD".length);
     const purges = (await this.open()).table("purges");
-    const turn = await currentTurn(purges);
+    const turn = await findOrCreateTurn(purges);
     if (turn.doneNight === night || turn.heldUntil > now) return;
     const revision = randomUUID();
     const taken = await purges
@@ -77,7 +75,6 @@ export class NightlyPurge {
       })
       .run();
     if (taken !== "applied") return;
-    DefineEventSchemasAgain();
     await ApplyEventRetention();
     await purges
       .atomicMutation(NIGHTLY, {

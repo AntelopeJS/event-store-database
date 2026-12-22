@@ -36,7 +36,6 @@ function anyOf(tests: readonly ValueProxy<boolean>[]): ValueProxy<boolean> {
   return anyOf(tests.slice(0, half)).or(anyOf(tests.slice(half)));
 }
 
-/** Whether a row meets a condition, as `EventCondition` defines it. */
 export function Meets(
   row: RowProxy,
   condition: EventCondition,

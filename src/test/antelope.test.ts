@@ -14,8 +14,7 @@ const PREVIOUS_RELEASE = path.resolve("dist/test/helpers/previous-release.js");
 
 let container: StartedPostgreSqlContainer | undefined;
 
-/** The URL of an empty database, on `PG_TEST_URL` or else in a container. */
-async function databaseUrl(): Promise<string> {
+async function recreateDatabase(): Promise<string> {
   const url = new URL(await serverUrl());
   const client = new Client({ connectionString: url.toString() });
   await client.connect();
@@ -44,7 +43,7 @@ export default defineConfig({
   test: {
     folder: "dist/test",
     async setup() {
-      const url = await databaseUrl();
+      const url = await recreateDatabase();
       await promisify(execFile)(process.execPath, [PREVIOUS_RELEASE, url]);
       process.env.PG_TEST_URL = url;
       return { modules: { postgres: { config: { url } } } };

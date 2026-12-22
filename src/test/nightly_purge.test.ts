@@ -42,8 +42,9 @@ class KeptByWorkspace extends WorkspaceEvent {
 
 const instance = () => new NightlyPurge(Bookkeeping(), 3);
 
-let night = 0;
-const nextNight = () => new Date(Date.now() + ++night * MS_PER_DAY);
+let daysAhead = 0;
+const twoNightsLater = () =>
+  new Date(Date.now() + (daysAhead += 2) * MS_PER_DAY);
 
 const later = (date: Date, hours: number) =>
   new Date(date.getTime() + hours * MS_PER_HOUR);
@@ -82,7 +83,7 @@ describe("nightly purge", () => {
       .set("nightly-short", { days: 0.5 })
       .set("nightly-long", { days: 50 });
 
-    await instance().runOnce(nextNight());
+    await instance().runOnce(twoNightsLater());
 
     assert.deepEqual(await counts(), {
       fixed: 1,
@@ -95,7 +96,7 @@ describe("nightly purge", () => {
 
     readRetention = () => ({ days: 10 });
     byWorkspace.set("nightly-long", "forever");
-    await instance().runOnce(nextNight());
+    await instance().runOnce(twoNightsLater());
 
     assert.deepEqual(await counts(), {
       fixed: 1,
@@ -113,7 +114,7 @@ describe("nightly purge", () => {
       purges += 1;
       return "forever";
     };
-    const tonight = nextNight();
+    const tonight = twoNightsLater();
 
     await Promise.all(
       Array.from({ length: 5 }, () => instance().runOnce(tonight)),
@@ -121,7 +122,7 @@ describe("nightly purge", () => {
     await instance().runOnce(tonight);
     assert.equal(purges, 1);
 
-    await instance().runOnce(nextNight());
+    await instance().runOnce(twoNightsLater());
     assert.equal(purges, 2);
   });
 
@@ -132,7 +133,7 @@ describe("nightly purge", () => {
       if (purges === 1) throw new Error("the settings are unreachable");
       return "forever";
     };
-    const tonight = nextNight();
+    const tonight = twoNightsLater();
 
     await assert.rejects(instance().runOnce(tonight), AggregateError);
     await instance().runOnce(later(tonight, 1));
