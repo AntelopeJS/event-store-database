@@ -57,9 +57,9 @@ export class KeptRows {
     private readonly rollup: Rollup,
   ) {}
 
-  /** When the first bucket starts. */
-  async firstStart(): Promise<number | undefined> {
-    const [first] = await this.in(RangeOf())
+  /** When the first bucket of a range starts. */
+  async firstStart(range: TimeRange): Promise<number | undefined> {
+    const [first] = await this.in(range)
       .orderBy("start", "asc")
       .slice(0, 1)
       .pluck("start")
@@ -67,14 +67,11 @@ export class KeptRows {
     return first?.start.getTime();
   }
 
-  /**
-   * The rows of a range, counted first: an event goes only once its row is kept.
-   * A kept row takes the place of the counted one of its bucket and groups.
-   */
-  async over(counted: RollupRows, range: TimeRange): Promise<RollupRow[]> {
+  /** The rows of a range. Those that share a bucket and groups come apart. */
+  async rowsIn(range: TimeRange): Promise<RollupRow[]> {
     if (range.from >= range.to) return [];
-    const kept = this.gathered(await this.in(range).run());
-    return [...counted.without(kept), ...kept];
+    const rows = await this.in(range).run();
+    return rows.map((row) => this.rollup.unnamed(row));
   }
 
   async find(selection: EventRollupSelection): Promise<KeptRow[]> {
@@ -109,7 +106,7 @@ export class KeptRows {
     checkTurn: CheckTurn,
   ): Promise<void> {
     const missing = counted
-      .without(this.gathered(await this.in(range).run()))
+      .without(this.rollup.gathered(await this.rowsIn(range)))
       .map((row) => this.noteOf(this.idOf(row, epoch), row));
     for (const batch of ChunksOf(missing, ROWS_PER_INSERT)) {
       checkTurn();
@@ -180,10 +177,6 @@ export class KeptRows {
     rows: Selection<KeptRow> = this.table,
   ): Selection<KeptRow> {
     return NotesIn(rows, this.partition, range, this.rollup.name);
-  }
-
-  private gathered(rows: readonly KeptRow[]): RollupRows {
-    return this.rollup.gathered(rows.map((row) => this.rollup.unnamed(row)));
   }
 
   private idOf(row: RollupRow, epoch: string): string {

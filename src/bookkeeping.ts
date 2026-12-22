@@ -31,11 +31,16 @@ interface NoteOfRollup {
 /** A row of a rollup that stands alone, because its events are gone or never were stored. */
 export interface KeptRow extends NoteOfRollup, NamedRow {}
 
+/** What gives the rows of a rollup. Each changes without the other. */
+export type RowOrigin = "events" | "kept_rows";
+
 /**
- * The rows of a rollup for a day that ended, or what the events of an hour of
- * the current day add to them. Losing one costs a count of its events.
+ * Rows of a rollup, stored to be read again at once: what the events of a day or
+ * of an hour give, or a copy of the kept rows of a day. Losing a span costs a
+ * count of its events, or a read of its kept rows.
  */
 export interface CountedSpan extends NoteOfRollup {
+  origin: RowOrigin;
   /** The length of an hour or of a day. */
   lengthMs: number;
   /** The declaration of the rollup the rows were counted for. */
@@ -46,15 +51,17 @@ export interface CountedSpan extends NoteOfRollup {
   rows: string;
 }
 
-/** That events which may be counted already have changed: those of one day, or of a whole partition. */
+/** That events or kept rows which spans may hold already have changed: those of one day, or all those of a partition. */
 export interface EventChange {
   _id: string;
   stream: string;
   /** Empty for a project-wide stream. */
   tenant: string;
-  /** The start of the day. Left out for a whole partition. */
+  /** The start of the day. Left out for a whole partition, with `origin`. */
   day?: Date;
-  /** Changes each time, before the events do. */
+  /** What changes on that day. */
+  origin?: RowOrigin;
+  /** Changes each time, before the events or the kept rows do. */
   revision: string;
   /** Until when the change may still be going on. */
   underWayUntil: Date;
@@ -99,6 +106,7 @@ export function Bookkeeping(): () => Promise<Notes> {
         tenant: "string",
         rollup: "string",
         start: "date",
+        origin: "string",
         lengthMs: "number",
         signature: "string",
         basis: "string",
@@ -113,6 +121,7 @@ export function Bookkeeping(): () => Promise<Notes> {
         stream: "string",
         tenant: "string",
         day: "date",
+        origin: "string",
         revision: "string",
         underWayUntil: "date",
       },

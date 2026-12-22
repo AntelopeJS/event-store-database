@@ -111,8 +111,10 @@ export class Rollups {
         if (first === undefined) return;
         const start = StartOf(first, DAY);
         const day = Overlap({ from: start, to: start + DAY }, expired);
-        await this.changes.whileChanging(source.partition, [start], () =>
-          this.expireDay(source, day, writing),
+        await this.changes.whileChangingKept(source.partition, [start], () =>
+          this.changes.whileChangingEvents(source.partition, start, () =>
+            this.expireDay(source, day, writing),
+          ),
         );
       }
     });
@@ -138,14 +140,20 @@ export class Rollups {
     });
   }
 
-  /** Rewrites events, then the kept rows that the rewrite reaches. */
+  /**
+   * Rewrites events, then the kept rows that the rewrite reaches. No figure
+   * changes with a field that no rollup reads.
+   */
   async rewrite(
     source: EventSource,
     selection: EventSelection,
     set: Readonly<Record<string, EventValue>>,
     rewriteEvents: () => Promise<void>,
   ): Promise<void> {
-    if (!source.stored.rollups) return rewriteEvents();
+    const isRead = Object.keys(source.stored.rollups ?? {}).some((name) =>
+      rollupOf(source, name).columns.some((field) => Object.hasOwn(set, field)),
+    );
+    if (!isRead) return rewriteEvents();
     await this.changeThenForgetCounted(source, async ({ notes, checkTurn }) => {
       await rewriteEvents();
       for (const change of KeptRowsRewritten(source.stored, selection, set)) {
@@ -177,7 +185,7 @@ export class Rollups {
     const starts = rows.map(({ start }) => start.getTime());
     await this.inTurn(partition, async ({ notes, checkTurn }) => {
       const epoch = await this.changes.epochOf(partition);
-      await this.changes.whileChanging(partition, starts, () =>
+      await this.changes.whileChangingKept(partition, starts, () =>
         keptRowsOf(notes, source, rollup).replace(
           rows.map((row) => rollup.unnamed(row)),
           epoch,
@@ -199,7 +207,7 @@ export class Rollups {
       await this.inTurn(partition, async ({ checkTurn }) => {
         const rows = await kept.find(selection);
         const starts = rows.map(({ start }) => start.getTime());
-        await this.changes.whileChanging(partition, starts, () =>
+        await this.changes.whileChangingKept(partition, starts, () =>
           kept.delete(rows, checkTurn),
         );
       });

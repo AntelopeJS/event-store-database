@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto";
 import type { EventPartition } from "@antelopejs/interface-event-store";
 
 import { EARLIEST } from "./conditions";
-import { type EventChange, type Notes, NotesIn } from "./bookkeeping";
+import {
+  type EventChange,
+  type Notes,
+  NotesIn,
+  type RowOrigin,
+} from "./bookkeeping";
 import { Meanwhile } from "./meanwhile";
 import { DAY, HOUR, RangeOf, StartOf, type TimeRange } from "./time-range";
 
@@ -17,8 +22,10 @@ export const SETTLED_AFTER_MS = 5 * MINUTE;
 
 const WRITTEN_AGAIN_AFTER_MS = 2.5 * MINUTE;
 const CHECKED_EVERY_MS = MINUTE;
-const WHOLE_PARTITION = "whole";
+const EPOCH = "epoch";
 const SWEPT_FOR_DAYS = 7;
+
+type ChangedPart = Pick<EventChange, "_id" | "day" | "origin">;
 
 /** Names a partition, or a part of what is stored about it. */
 export function PartitionKey(
@@ -26,6 +33,20 @@ export function PartitionKey(
   ...part: (string | number)[]
 ): string {
   return JSON.stringify([stream, tenantId ?? null, ...part]);
+}
+
+function partsOf(
+  partition: EventPartition,
+  origin: RowOrigin,
+  times: readonly number[],
+): ChangedPart[] {
+  const days = new Set(times.map((time) => StartOf(time, DAY)));
+  const inLockOrder = [...days].sort((left, right) => left - right);
+  return inLockOrder.map((day) => ({
+    _id: PartitionKey(partition, origin, day),
+    day: new Date(day),
+    origin,
+  }));
 }
 
 function daysAgo(days: number): Date {
@@ -36,20 +57,23 @@ function partitionOf(stream: string, tenant: string): EventPartition {
   return tenant === "" ? { stream } : { stream, tenantId: tenant };
 }
 
-/** What the figures of a day depend on besides its events. */
-export interface DayState {
-  /** Another one since the events or the kept rows of the day have changed. */
+/** Whether what was read of the events or the kept rows of a day still holds. */
+interface DayState {
+  /** Another one since they have changed. */
   basis: string;
   /** Whether nothing is changing them. */
   isSettled: boolean;
 }
 
+export type StateOfDay = (day: number) => DayState;
+
 /**
- * Tells the instances of the project which figures to count again.
+ * Tells the instances of the project which figures to count or read again.
  *
- * A change is written down before the events change, and figures name the changes
- * they were counted after. So a figure counted before a change, or during it, is
- * never taken for a right one, wherever the instance that made the change stopped.
+ * A change is written down before the events or the kept rows change, and figures
+ * name the changes they were read after. So a figure read before a change, or
+ * during it, is never taken for a right one, wherever the instance that made the
+ * change stopped.
  */
 export class EventChanges {
   private readonly written = new Map<string, number>();
@@ -66,17 +90,27 @@ export class EventChanges {
       const now = Date.now();
       const mayBeCounted = (time: number) =>
         StartOf(time, HOUR) + HOUR + WRITTEN_AGAIN_AFTER_MS < now;
-      return this.writeDays(partition, times.filter(mayBeCounted));
+      return this.writeEvents(partition, times.filter(mayBeCounted));
     }, work);
   }
 
-  /** Runs a change of the events or the kept rows of some days. */
-  async whileChanging<Result>(
+  /** Runs a change of the events of a day. Appends to it may go on meanwhile. */
+  async whileChangingEvents<Result>(
+    partition: EventPartition,
+    day: number,
+    work: () => Promise<Result>,
+  ): Promise<Result> {
+    return this.during(() => this.writeEvents(partition, [day]), work);
+  }
+
+  /** Runs a change of the kept rows of some days. Only one runs at a time in a partition. */
+  async whileChangingKept<Result>(
     partition: EventPartition,
     times: readonly number[],
     work: () => Promise<Result>,
   ): Promise<Result> {
-    return this.during(() => this.writeDays(partition, times), work);
+    const parts = partsOf(partition, "kept_rows", times);
+    return this.duringTheOnly(partition, parts, work);
   }
 
   /** Runs a change that can reach any day. Only one runs at a time in a partition. */
@@ -84,12 +118,9 @@ export class EventChanges {
     partition: EventPartition,
     work: () => Promise<Result>,
   ): Promise<Result> {
-    const result = await this.during(
-      () => this.write(partition, [WHOLE_PARTITION]),
-      work,
-    );
-    await this.write(partition, [WHOLE_PARTITION], new Date());
-    return result;
+    const whole = { _id: PartitionKey(partition) };
+    const epoch = { _id: PartitionKey(partition, EPOCH) };
+    return this.duringTheOnly(partition, [whole, epoch], work);
   }
 
   /**
@@ -97,33 +128,32 @@ export class EventChanges {
    * the name of the time before.
    */
   async epochOf(partition: EventPartition): Promise<string> {
-    const key = PartitionKey(partition);
+    const _id = PartitionKey(partition, EPOCH);
     const changes = (await this.open()).table("event_changes");
-    const known = await changes.get(key).run();
+    const known = await changes.get(_id).run();
     if (known) return known.revision;
-    await this.write(partition, [WHOLE_PARTITION], new Date());
+    await this.write(partition, [{ _id }], new Date());
     return this.epochOf(partition);
   }
 
-  /** The state of days, now. Read it before the events. */
+  /** The state of days, now. Read it before the events or the kept rows. */
   async statesOf(
     partition: EventPartition,
+    origin: RowOrigin,
     days: readonly number[],
-  ): Promise<(day: number) => DayState> {
+  ): Promise<StateOfDay> {
     const whole = PartitionKey(partition);
-    const keys = days.map((day) => PartitionKey(partition, day));
+    const keyOf = (day: number) => PartitionKey(partition, origin, day);
     const now = new Date();
     const found = await (
       await this.open()
     )
       .table("event_changes")
-      .getAll([whole, ...keys])
+      .getAll([whole, ...days.map(keyOf)])
       .run();
     const changes = new Map(found.map((change) => [change._id, change]));
     return (day) => {
-      const made = [whole, PartitionKey(partition, day)].map((key) =>
-        changes.get(key),
-      );
+      const made = [whole, keyOf(day)].map((key) => changes.get(key));
       return {
         basis: made.map((change) => change?.revision ?? "").join(" "),
         isSettled: made.every(
@@ -133,18 +163,20 @@ export class EventChanges {
     };
   }
 
-  /** Deletes the figures of a range that were counted before a change. They may name what it erased. */
+  /** Deletes the figures of a range that were read before a change. They may name what it erased. */
   async forgetStale(
     partition: EventPartition,
+    origin: RowOrigin,
     range: TimeRange,
   ): Promise<void> {
     const spans = (await this.open()).table("counted_spans");
     const found = await NotesIn(spans, partition, range)
+      .filter((span) => span.key("origin").eq(origin))
       .pluck("_id", "start", "basis")
       .run();
     const dayOf = (start: Date) => StartOf(start.getTime(), DAY);
     const days = new Set(found.map(({ start }) => dayOf(start)));
-    const stateOf = await this.statesOf(partition, [...days]);
+    const stateOf = await this.statesOf(partition, origin, [...days]);
     const stale = found.flatMap(({ _id, start, basis }) =>
       basis === stateOf(dayOf(start)).basis ? [] : _id,
     );
@@ -164,9 +196,11 @@ export class EventChanges {
       .filter((change) =>
         change.key("underWayUntil").ge(daysAgo(SWEPT_FOR_DAYS)),
       );
-    for (const { stream, tenant, day } of await recent.run()) {
-      if (day) continue;
-      await this.forgetStale(partitionOf(stream, tenant), RangeOf());
+    for (const { _id, stream, tenant } of await recent.run()) {
+      const partition = partitionOf(stream, tenant);
+      if (_id !== PartitionKey(partition)) continue;
+      await this.forgetStale(partition, "events", RangeOf());
+      await this.forgetStale(partition, "kept_rows", RangeOf());
     }
   }
 
@@ -180,15 +214,15 @@ export class EventChanges {
           .lt(daysAgo(1))
           .and(change.key("day").ge(EARLIEST)),
       );
-    for (const { _id, stream, tenant, day } of await old.run()) {
-      if (!day) continue;
+    for (const { _id, stream, tenant, day, origin } of await old.run()) {
+      if (!day || !origin) continue;
       const from = day.getTime();
-      const countedBefore = NotesIn(
+      const readBefore = NotesIn(
         notes.table("counted_spans"),
         partitionOf(stream, tenant),
         { from, to: from + DAY },
-      );
-      await countedBefore.delete().run();
+      ).filter((span) => span.key("origin").eq(origin));
+      await readBefore.delete().run();
       await old
         .filter((change) => change.key("_id").eq(_id))
         .delete()
@@ -208,34 +242,41 @@ export class EventChanges {
     }
   }
 
-  private async writeDays(
+  private async duringTheOnly<Result>(
+    partition: EventPartition,
+    parts: readonly ChangedPart[],
+    work: () => Promise<Result>,
+  ): Promise<Result> {
+    const result = await this.during(() => this.write(partition, parts), work);
+    await this.write(partition, parts, new Date());
+    return result;
+  }
+
+  private async writeEvents(
     partition: EventPartition,
     times: readonly number[],
   ): Promise<void> {
     const now = Date.now();
     const isRecent = (at = 0) => at + WRITTEN_AGAIN_AFTER_MS > now;
-    const keyOf = (day: number) => PartitionKey(partition, day);
-    const inLockOrder = [...new Set(times.map((time) => StartOf(time, DAY)))]
-      .filter((day) => !isRecent(this.written.get(keyOf(day))))
-      .sort((left, right) => left - right);
-    if (inLockOrder.length === 0) return;
-    await this.write(partition, inLockOrder);
+    const parts = partsOf(partition, "events", times).filter(
+      ({ _id }) => !isRecent(this.written.get(_id)),
+    );
+    if (parts.length === 0) return;
+    await this.write(partition, parts);
     for (const [key, at] of this.written) {
       if (!isRecent(at)) this.written.delete(key);
     }
-    for (const day of inLockOrder) this.written.set(keyOf(day), now);
+    for (const { _id } of parts) this.written.set(_id, now);
   }
 
   private async write(
     partition: EventPartition,
-    days: readonly (number | typeof WHOLE_PARTITION)[],
+    parts: readonly ChangedPart[],
     underWayUntil = new Date(Date.now() + SETTLED_AFTER_MS),
   ): Promise<void> {
     const { stream, tenantId = "" } = partition;
-    const changes = days.map<EventChange>((day) => ({
-      ...(day === WHOLE_PARTITION
-        ? { _id: PartitionKey(partition) }
-        : { _id: PartitionKey(partition, day), day: new Date(day) }),
+    const changes = parts.map<EventChange>((part) => ({
+      ...part,
       stream,
       tenant: tenantId,
       revision: randomUUID(),
