@@ -8,6 +8,7 @@ import {
   type StateOfDay,
 } from "./event-changes";
 import { EachEventIn, type EventSource, FirstEventIn } from "./event-source";
+import { GroupedRows } from "./grouped-rows";
 import { ChunksOf, KeptRows } from "./kept-rows";
 import { type Rollup, type RollupRow, RowKey, RowsFrom } from "./rollup-rows";
 import {
@@ -123,6 +124,8 @@ export class RollupReading {
   }
 
   private async count(range: TimeRange): Promise<RollupRow[]> {
+    const grouped = await GroupedRows(this.source, range, this.rollup);
+    if (grouped) return [...grouped];
     const rows = this.rollup.gathered();
     await EachEventIn(this.source, range, this.rollup.columns, (event) => {
       rows.add(this.rollup.rowOf(event));

@@ -29,7 +29,7 @@ This package requires Node.js `>=22`.
 
 The project also needs a module that provides `@antelopejs/interface-database`. The conformance suite of the event store runs against two of them:
 
-- [`@antelopejs/postgres`](https://github.com/AntelopeJS/postgres).
+- [`@antelopejs/postgres`](https://github.com/AntelopeJS/postgres). A release that refuses `filter` on the rows of a group gives the same figures, but the [first read of a rollup](#what-the-database-counts) takes longer.
 - [`@antelopejs/mongodb`](https://github.com/AntelopeJS/mongodb), from the first release with the chained `orderBy` fix. An older release returns events of the same date in no fixed order.
 
 The other database modules are untested.
@@ -127,17 +127,19 @@ A stream can declare [rollups](https://interfaces.antelopejs.com/docs/event-stor
 
 ### What a read costs
 
-The first read counts the events. It stores the rows of each day that ended, and of each hour of today that ended at least five minutes ago. **The next reads count only the events since then.** Here is a read of 30 days, on 200,000 events with 200 routes and 26 figures:
+The first read makes the database count the events. It stores the rows of each day that ended, and of each hour of today that ended at least five minutes ago. **The next reads count only the events since then.** Here is a read of 30 days, on 200,000 events with 200 routes and 26 figures:
 
 | Read                              | PostgreSQL | MongoDB  |
 | --------------------------------- | ---------- | -------- |
 | `aggregate`, per route            | 265 ms     | 1,515 ms |
 | `aggregate`, per day              | 2,782 ms   | 4,531 ms |
-| Rollup, per route, the first read | 2,029 ms   | 2,084 ms |
+| Rollup, per route, the first read | 541 ms     | 2,324 ms |
 | Rollup, per route, the next reads | 46 ms      | 41 ms    |
 | Rollup, per day, the next reads   | 36 ms      | 36 ms    |
 
 The `aggregate` rows add up 22 calls: one for the 5 plain figures, and one for each of the 21 conditional counts. On PostgreSQL, the 5 plain figures alone take 37 ms per route, as long as a rollup takes. There, declare a rollup for conditional counts, for figures per day, or to keep figures longer than events.
+
+On 2 million events in 30 days, with 25 figures, the first read takes 1.7 s on PostgreSQL.
 
 Three changes make a read count stored days again:
 
@@ -148,6 +150,19 @@ Three changes make a read count stored days again:
 A `restore`, and a `rewrite` of any other field, leave the counts of the stored days as they are. So erasing a member from a field that no rollup reads slows no read down.
 
 A read loads one row for each group and each hour or day of its range, so group on values that repeat. Once they are stored, 18,250 rows, which are 365 days of 50 routes, take 69 ms on PostgreSQL and 88 ms on MongoDB. A day whose rows take more than 4 MB as JSON, about 20,000 groups with 26 figures, is not stored, and every read counts it.
+
+### What the database counts
+
+The database groups the events and computes the figures, four parts of the range at a time. In these cases, the module reads the events and counts them one by one:
+
+- The events to count cover less than four days, such as those of the current hour.
+- A count uses `contains` or `notContains`, or compares a text with `lt`, `lte`, `gt` or `gte`.
+- A count compares a `json` field with `null`.
+- A group, a figure or a count reads an element of a list, as in `items.0`.
+- One of the events holds a date outside the years 1 to 9999 in a field that the rollup reads. On MongoDB, a value of another type than its field does the same.
+- The database module refuses the query. The log says why at the `DEBUG` level.
+
+The nightly purge also counts one by one. **Both ways give the same figures**, except the last digits of a `sum` or an `avg` of decimal numbers, which depend on the order of the additions.
 
 ### While a deploy adds a rollup
 

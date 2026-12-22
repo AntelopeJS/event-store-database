@@ -61,14 +61,14 @@ function isFilledAt(row: RowProxy, path: string): ValueProxy<boolean> {
   return ValueAt(row, path).ne(null).and(storedAt(row, path).ne(null));
 }
 
-function isText(value: Ordered): value is string {
+export function IsText(value: Ordered): value is string {
   return typeof value === "string";
 }
 
 /** The smallest value of the type of `operand`. MongoDB ranks an empty field below it. */
 function smallestLike(operand: Ordered): Ordered {
   if (operand instanceof Date) return EARLIEST;
-  return isText(operand) ? "" : -Number.MAX_VALUE;
+  return IsText(operand) ? "" : -Number.MAX_VALUE;
 }
 
 /** Whether a `json` value has the type of `operand`. MongoDB ranks a text above every number. */
@@ -76,7 +76,7 @@ function isLike(
   value: ValueProxy<Ordered>,
   operand: Ordered,
 ): ValueProxy<boolean> {
-  return isText(operand)
+  return IsText(operand)
     ? value.cast<string>().match(EVERY_TEXT)
     : value.ge(-Number.MAX_VALUE).and(value.le(Number.MAX_VALUE));
 }

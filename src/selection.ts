@@ -11,7 +11,8 @@ import type { EventRow } from "./event-table";
 
 type EventRange = Pick<EventSelection, "from" | "to" | "filter">;
 
-const LATEST = new Date("9999-12-31T23:59:59.999Z");
+/** The last date that PostgreSQL writes as JavaScript reads it. */
+export const LATEST = new Date("9999-12-31T23:59:59.999Z");
 const NEXT_MILLISECOND = 1;
 
 export function SelectEvents(
