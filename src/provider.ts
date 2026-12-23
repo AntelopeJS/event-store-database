@@ -1,6 +1,7 @@
 import type {
   EventStoreProvider,
   EventValue,
+  ReadNewestOfEach,
   StoredEvent,
 } from "@antelopejs/interface-event-store";
 
@@ -8,7 +9,7 @@ import { AggregateEvents } from "./aggregate";
 import type { EventSchemas } from "./event-schemas";
 import { InsertMissing } from "./insert-missing";
 import type { Rollups } from "./rollups";
-import { ReadPage, SelectEvents } from "./selection";
+import { ReadNewest, ReadPage, SelectEvents } from "./selection";
 import { IsContainer, StoredEventOf } from "./stored-event";
 import type { EventStreams } from "./streams";
 
@@ -44,11 +45,15 @@ function* batchesOf(events: readonly StoredEvent[]): Generator<StoredEvent[]> {
   yield batch;
 }
 
+interface Provider extends EventStoreProvider {
+  readNewestOfEach: ReadNewestOfEach;
+}
+
 export function CreateProvider(
   streams: EventStreams,
   schemas: EventSchemas,
   rollups: Rollups,
-): EventStoreProvider {
+): Provider {
   return {
     streams: {
       register: (name, definition) => streams.register(name, definition),
@@ -68,6 +73,13 @@ export function CreateProvider(
       schemas.withTable(selection, async ({ table, definition }) => {
         const rows = await ReadPage(table, definition, selection, page);
         return rows.map((row) => StoredEventOf(row, definition, page.fields));
+      }),
+    readNewestOfEach: (selection, request) =>
+      schemas.withTable(selection, async ({ table, definition }) => {
+        const rows = await ReadNewest(table, definition, selection, request);
+        return rows.map((row) =>
+          StoredEventOf(row, definition, request.fields),
+        );
       }),
     count: (selection, limit) =>
       schemas.withTable(selection, ({ table, definition }) => {

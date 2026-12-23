@@ -19,13 +19,13 @@ export function construct(options?: Options): void {
   const open = Bookkeeping();
   RestoreEventSchemas();
   const streams = new EventStreams(open);
-  ImplementInterface(eventStore, {
-    internal: CreateProvider(
-      streams,
-      new EventSchemas(streams),
-      new Rollups(open),
-    ),
-  });
+  const provider = CreateProvider(
+    streams,
+    new EventSchemas(streams),
+    new Rollups(open),
+  );
+  ImplementInterface(eventStore, { internal: provider });
+  eventStore.OfferNewestOfEach(provider.readNewestOfEach);
   purge = new NightlyPurge(open, purgeHour);
 }
 
