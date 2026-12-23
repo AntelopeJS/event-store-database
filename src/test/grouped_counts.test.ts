@@ -13,8 +13,6 @@ import {
   WorkspaceEvent,
 } from "@antelopejs/interface-event-store";
 
-import { TEST_DATABASE } from "./helpers/test-database";
-
 @RegisterEventStream("grouped_orders", { retention: "forever" })
 class Order extends WorkspaceEvent {
   @TimeField() declare at: Date;
@@ -77,7 +75,7 @@ const TUESDAY = new Date("2026-03-10T00:00:00.000Z");
 const TUESDAY_NIGHT = new Date("2026-03-10T23:00:00.000Z");
 const TODAY = new Date("2026-03-20T00:00:00.000Z");
 const NOW = new Date("2026-03-20T02:30:00.000Z");
-const ENDED_HOURS_AND_THIS_ONE = 3;
+const HOURS_OF_TODAY_WITH_EVENTS = 1;
 const THIS_HOUR = new Date("2026-03-20T02:00:00.000Z");
 const LATER_THIS_HOUR = new Date("2026-03-20T02:45:00.000Z");
 const BUSY_HOUR_EVENTS = 8000;
@@ -261,7 +259,7 @@ describe("a rollup that the database can group", () => {
     const rows = [...PAST_ROWS, TODAY_ROW];
 
     assert.deepEqual(await GetEventRollup(Grouped, workspace).read(), rows);
-    assert.equal(reads.callCount(), ENDED_HOURS_AND_THIS_ONE);
+    assert.equal(reads.callCount(), HOURS_OF_TODAY_WITH_EVENTS);
 
     assert.deepEqual(
       await GetEventRollup(OneByOne, workspace).read(),
@@ -269,7 +267,7 @@ describe("a rollup that the database can group", () => {
     );
   });
 
-  it("takes no event of a busy hour out of a database that groups faster than the module counts", async () => {
+  it("takes no event of a busy hour out of the database, and gives the figures counted one by one", async () => {
     const shop = randomUUID();
     const orders = GetEventStream(Order, shop);
     const grouped = GetEventRollup(Grouped, shop);
@@ -279,7 +277,7 @@ describe("a rollup that the database can group", () => {
     const reads = mock.method(Query.prototype, "cursor").mock;
 
     const rows = await grouped.read();
-    assert.equal(reads.callCount(), TEST_DATABASE === "postgres" ? 0 : 1);
+    assert.equal(reads.callCount(), 0);
     assert.equal(ordersIn(rows), BUSY_HOUR_EVENTS);
     assert.deepEqual(await oneByOne.read(), withRefunds(rows));
 

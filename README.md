@@ -166,7 +166,9 @@ The `aggregate` rows add up 22 calls: one for the 5 plain figures, and one for e
 
 On 2 million events in 30 days, with 25 figures, the first read takes 1.7 s on PostgreSQL.
 
-Every read counts the events of the current hour again. With 112,000 events in that hour and 26 figures, a read takes about 170 ms on PostgreSQL and 1.1 s on MongoDB.
+Every read counts the events of the current hour again. With 112,000 events in that hour and 26 figures, a read takes about 170 ms on PostgreSQL and 0.7 s on MongoDB.
+
+**On MongoDB, use `@antelopejs/mongodb` 1.9.4 or later for a rollup with many conditional counts.** With an older version, the same read takes 1.3 to 1.6 s. A rollup that only adds up fields is about as fast with both.
 
 **Reads of the same days of a rollup share one count when one instance gets them together.** A read that arrives while a count runs waits for its end, ten seconds at most, then shares the next count with the others that wait. So a read never misses an event stored before it. With 158,000 new events, 11 reads together take 2.5 s on PostgreSQL and 2.0 s on MongoDB, about as long as one.
 
@@ -184,12 +186,11 @@ A read loads one row for each group and each hour or day of its range, so group 
 
 The database groups the events and computes the figures, four parts of the range at a time. In these cases, the module reads the events and counts them one by one:
 
-- The events to count cover less than four days, such as those of the current hour, and the database is MongoDB. It groups so short a range slower than the module counts it.
-- The events to count cover less than four days, and there are fewer than 2,000 of them.
+- The events to count cover less than four days, such as those of the current hour, and there are fewer than 2,000 of them, or fewer than 8,000 on MongoDB.
 - A count uses `contains` or `notContains`, or compares a text with `lt`, `lte`, `gt` or `gte`.
 - A count compares a `json` field with `null`.
 - A group, a figure or a count reads an element of a list, as in `items.0`.
-- One of the events holds a date outside the years 1 to 9999 in a field that the rollup reads. On MongoDB, a value of another type than its field does the same.
+- One of the events holds a date outside the years 1 to 9999 in a field that the rollup reads. On MongoDB, a value of another type than its field does the same. The module finds such a value only once the database has grouped the events, so the read pays for both.
 - The database module refuses the query. The log says why at the `DEBUG` level.
 
 The nightly purge also counts one by one. **Both ways give the same figures**, except the last digits of a `sum` or an `avg` of decimal numbers, which depend on the order of the additions.
