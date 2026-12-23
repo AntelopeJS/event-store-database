@@ -13,8 +13,6 @@ import {
   WorkspaceEvent,
 } from "@antelopejs/interface-event-store";
 
-import { TEST_DATABASE } from "./helpers/test-database";
-
 @RegisterEventStream("grouped_orders", { retention: "forever" })
 class Order extends WorkspaceEvent {
   @TimeField() declare at: Date;
@@ -269,7 +267,7 @@ describe("a rollup that the database can group", () => {
     );
   });
 
-  it("takes no event of a busy hour out of a database that groups faster than the module counts", async () => {
+  it("takes no event of a busy hour out of the database, and gives the figures counted one by one", async () => {
     const shop = randomUUID();
     const orders = GetEventStream(Order, shop);
     const grouped = GetEventRollup(Grouped, shop);
@@ -279,7 +277,7 @@ describe("a rollup that the database can group", () => {
     const reads = mock.method(Query.prototype, "cursor").mock;
 
     const rows = await grouped.read();
-    assert.equal(reads.callCount(), TEST_DATABASE === "postgres" ? 0 : 1);
+    assert.equal(reads.callCount(), 0);
     assert.equal(ordersIn(rows), BUSY_HOUR_EVENTS);
     assert.deepEqual(await oneByOne.read(), withRefunds(rows));
 
