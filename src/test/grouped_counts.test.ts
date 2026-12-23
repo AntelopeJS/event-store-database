@@ -13,6 +13,8 @@ import {
   WorkspaceEvent,
 } from "@antelopejs/interface-event-store";
 
+import { TEST_DATABASE } from "./helpers/test-database";
+
 @RegisterEventStream("grouped_orders", { retention: "forever" })
 class Order extends WorkspaceEvent {
   @TimeField() declare at: Date;
@@ -76,6 +78,9 @@ const TUESDAY_NIGHT = new Date("2026-03-10T23:00:00.000Z");
 const TODAY = new Date("2026-03-20T00:00:00.000Z");
 const NOW = new Date("2026-03-20T02:30:00.000Z");
 const ENDED_HOURS_AND_THIS_ONE = 3;
+const THIS_HOUR = new Date("2026-03-20T02:00:00.000Z");
+const LATER_THIS_HOUR = new Date("2026-03-20T02:45:00.000Z");
+const BUSY_HOUR_EVENTS = 8000;
 const PAID = new Date("2026-03-09T12:00:00.123Z");
 const PAID_LATER = new Date("2026-04-01T08:30:00.456Z");
 
@@ -144,6 +149,33 @@ const TODAY_ROW = {
   total: 5,
   cheapest: 5,
 };
+
+const VARIED_EVENTS = [
+  { shop: "a", price: 0.25, state: "paid", paidAt: PAID_LATER, cart: null },
+  {
+    shop: "a",
+    price: 12.5,
+    paidAt: PAID,
+    cart: { country: "be", weight: 3.5 },
+  },
+  { shop: "a", state: "lost", cart: { country: "be", weight: "9" } },
+  { shop: "b", price: 0, state: "Lost", cart: { country: "fr", weight: {} } },
+  { price: -4, cart: { country: { code: "be" }, weight: 2 } },
+  { state: "paid", cart: [1, 2] },
+  { cart: {} },
+];
+
+function busyHour() {
+  const step = (NOW.getTime() - THIS_HOUR.getTime()) / (BUSY_HOUR_EVENTS - 2);
+  const untilNow = Array.from({ length: BUSY_HOUR_EVENTS - 1 }, (_, index) => ({
+    ...VARIED_EVENTS[index % VARIED_EVENTS.length],
+    at: new Date(THIS_HOUR.getTime() + Math.round(index * step)),
+  }));
+  return [...untilNow, { ...VARIED_EVENTS[0], at: LATER_THIS_HOUR }];
+}
+
+const ordersIn = (rows: readonly { orders: number }[]) =>
+  rows.reduce((total, { orders }) => total + orders, 0);
 
 const withRefunds = (rows: readonly object[]) =>
   rows.map((row) => ({ ...row, refunds: 0 }));
@@ -235,5 +267,23 @@ describe("a rollup that the database can group", () => {
       await GetEventRollup(OneByOne, workspace).read(),
       withRefunds(rows),
     );
+  });
+
+  it("takes no event of a busy hour out of a database that groups faster than the module counts", async () => {
+    const shop = randomUUID();
+    const orders = GetEventStream(Order, shop);
+    const grouped = GetEventRollup(Grouped, shop);
+    const oneByOne = GetEventRollup(OneByOne, shop);
+    await orders.append(busyHour());
+    await grouped.read();
+    const reads = mock.method(Query.prototype, "cursor").mock;
+
+    const rows = await grouped.read();
+    assert.equal(reads.callCount(), TEST_DATABASE === "postgres" ? 0 : 1);
+    assert.equal(ordersIn(rows), BUSY_HOUR_EVENTS);
+    assert.deepEqual(await oneByOne.read(), withRefunds(rows));
+
+    await orders.append([{ at: NOW, shop: "a", cart: {} }]);
+    assert.equal(ordersIn(await grouped.read()), BUSY_HOUR_EVENTS + 1);
   });
 });
