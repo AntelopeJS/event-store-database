@@ -123,6 +123,17 @@ A page sorted by date reads only its own rows. A page sorted by another indexed 
 
 On MongoDB, a page sorted by a field without an index reads every event that matches: on 200,000 events, 380 ms in descending order and 660 ms in ascending order, and about 10 ms over a range of one day. Give such a read a date range to keep it fast.
 
+### The newest events of several values
+
+`readNewestOfEach` takes one query for up to 500 values, and reads each value from the `<field>_at` index. Here is a list that shows the newest 12 events of each of 30 values, on 1,000,000 events, with the database and the module on the same 4 cores:
+
+| Lists read at once                | PostgreSQL | MongoDB |
+| --------------------------------- | ---------- | ------- |
+| One list                          | 15 ms      | 13 ms   |
+| One list, with one `read` a value | 8 ms       | 10 ms   |
+| Ten lists                         | 38 ms      | 42 ms   |
+| Ten lists, one `read` a value     | 61 ms      | 118 ms  |
+
 ## Rollups
 
 A stream can declare [rollups](https://interfaces.antelopejs.com/docs/event-store): figures for each hour or day, which stay when the events go. On a stream without a rollup, only a `purge`, a `rewrite` and the nightly purge cost more. They read the declarations stored for the stream, one row by its id: the first two twice, the nightly purge once per workspace.
