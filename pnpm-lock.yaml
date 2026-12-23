@@ -233,7 +233,7 @@ packages:
       '@antelopejs/interface-core': ~0.5.1
 
   '@antelopejs/mongodb@file:vendor/antelopejs-mongodb-1.9.3.tgz':
-    resolution: {integrity: sha512-UfcUpmb1MmSyBAzX7QL7G+uK2KHGY3K9ni7okL8OWpMDaX++WIqKCiDpo0uSLUBAzm0USiFMxeDdQK5gvKU4xA==, tarball: file:vendor/antelopejs-mongodb-1.9.3.tgz}
+    resolution: {integrity: sha512-9AGl6UowJ8n1ybjDIXzpE75f7pRroww449eMdcd4zvf2xR5G71QJg34m5PbYi5ytOECpS9z/HkZ9oSF12uIUQg==, tarball: file:vendor/antelopejs-mongodb-1.9.3.tgz}
     version: 1.9.3
     engines: {node: '>=20.19.0'}
 
