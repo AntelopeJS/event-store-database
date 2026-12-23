@@ -230,8 +230,8 @@ function rowOf(
 
 /**
  * The parts to group a range in, none when the module counts it faster. MongoDB,
- * which ranks `null`, groups one part slower than the module counts it, whatever
- * its size. SQL databases group it faster once it holds enough events.
+ * which ranks `null`, can group one part slower than the module counts it. It gets
+ * more parts, because one that holds a whole burst of events takes as long alone.
  */
 async function partsOf(
   source: EventSource,
@@ -240,13 +240,14 @@ async function partsOf(
 ): Promise<TimeRange[]> {
   const days = (range.to - range.from) / DAY;
   if (!Number.isFinite(days) || days < PARTS_AT_ONCE) {
-    if (ranksNull || range.from >= range.to) return [];
+    if (range.from >= range.to) return [];
+    const [fewest, most] = ranksNull ? [4, 16] : [1, 4];
     const events = await EventsIn(source, range)
-      .slice(0, PARTS_AT_ONCE * EVENTS_PER_PART)
+      .slice(0, most * EVENTS_PER_PART)
       .count()
       .run();
-    if (events < EVENTS_PER_PART) return [];
-    return PartsOf(range, Math.floor(events / EVENTS_PER_PART));
+    const parts = Math.floor(events / EVENTS_PER_PART);
+    return parts < fewest ? [] : PartsOf(range, parts);
   }
   const rounds = Math.min(MOST_ROUNDS, Math.floor(days / PARTS_AT_ONCE));
   const hours = Math.ceil((days * 24) / (rounds * PARTS_AT_ONCE));
