@@ -68,3 +68,15 @@ export function StartsIn({ from, to }: TimeRange, length: number): number[] {
   const count = Math.max(0, Math.ceil((to - from) / length));
   return Array.from({ length: count }, (_, index) => from + index * length);
 }
+
+/** Cuts a range in `count` parts, alike in length up to now. The last one takes the time to come. */
+export function PartsOf(range: TimeRange, count: number): TimeRange[] {
+  const { from, to } = range;
+  const past = { from, to: Math.min(to, Date.now()) };
+  if (past.to <= from) return [range];
+  const starts = StartsIn(past, Math.ceil((past.to - from) / count));
+  return starts.map((start, index) => ({
+    from: start,
+    to: starts[index + 1] ?? to,
+  }));
+}

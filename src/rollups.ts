@@ -136,7 +136,7 @@ export class Rollups {
       for (;;) {
         const first = await FirstEventIn(source, expired);
         if (first === undefined || (await this.isOutdated(source))) return;
-        const start = StartOf(first, DAY);
+        const start = StartOf(first.time, DAY);
         const day = Overlap({ from: start, to: start + DAY }, expired);
         await this.changes.whileChangingKept(source.partition, [start], () =>
           this.changes.whileChangingEvents(source.partition, start, () =>
