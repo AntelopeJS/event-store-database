@@ -69,11 +69,11 @@ export class Rollups {
     this.changes = new EventChanges(open);
   }
 
-  async whileAppending(
+  async whileAppending<Result>(
     source: EventSource,
     events: readonly EventRow[],
-    append: () => Promise<void>,
-  ): Promise<void> {
+    append: () => Promise<Result>,
+  ): Promise<Result> {
     if (!source.stored.rollups) return append();
     const times = events.map((event) => TimeOf(source, event));
     return this.changes.whileAppending(source.partition, times, append);

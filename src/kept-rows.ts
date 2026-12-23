@@ -8,7 +8,7 @@ import type {
 
 import { type KeptRow, NotesIn } from "./bookkeeping";
 import type { PlainValue } from "./event-values";
-import { InsertMissing } from "./insert-missing";
+import { InsertMissing, RefuseTaken } from "./insert-missing";
 import {
   type RollupRow,
   type RollupRows,
@@ -110,9 +110,10 @@ export class KeptRows {
       .map((row) => this.noteOf(this.idOf(row, epoch), row));
     for (const batch of ChunksOf(missing, ROWS_PER_INSERT)) {
       checkTurn();
-      await InsertMissing(this.table, batch, (rows) =>
+      const taken = await InsertMissing(this.table, batch, (rows) =>
         this.table.insert(rows).run(),
       );
+      RefuseTaken(taken);
     }
   }
 
