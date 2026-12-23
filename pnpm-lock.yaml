@@ -6,8 +6,8 @@ settings:
 
 overrides:
   '@antelopejs/interface-event-store': file:vendor/antelopejs-interface-event-store-0.1.0.tgz
-  '@antelopejs/mongodb': file:vendor/antelopejs-mongodb-1.9.1.tgz
-  '@antelopejs/postgres': file:vendor/antelopejs-postgres-0.4.11.tgz
+  '@antelopejs/mongodb': file:vendor/antelopejs-mongodb-1.9.3.tgz
+  '@antelopejs/postgres': file:vendor/antelopejs-postgres-0.4.12.tgz
 
 importers:
 
@@ -36,11 +36,11 @@ importers:
         specifier: ~0.6.0
         version: 0.6.0(@antelopejs/interface-api@0.4.0(@antelopejs/interface-core@0.5.5))(@antelopejs/interface-core@0.5.5)(@antelopejs/interface-database@0.4.6(@antelopejs/interface-core@0.5.5))
       '@antelopejs/mongodb':
-        specifier: file:vendor/antelopejs-mongodb-1.9.1.tgz
-        version: file:vendor/antelopejs-mongodb-1.9.1.tgz(socks@2.8.11)
+        specifier: file:vendor/antelopejs-mongodb-1.9.3.tgz
+        version: file:vendor/antelopejs-mongodb-1.9.3.tgz(socks@2.8.11)
       '@antelopejs/postgres':
-        specifier: file:vendor/antelopejs-postgres-0.4.11.tgz
-        version: file:vendor/antelopejs-postgres-0.4.11.tgz
+        specifier: file:vendor/antelopejs-postgres-0.4.12.tgz
+        version: file:vendor/antelopejs-postgres-0.4.12.tgz
       '@antelopejs/tooling-configs':
         specifier: ~0.11.8
         version: 0.11.12(eslint-plugin-perfectionist@5.14.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.9.3))(knip@6.57.0(@clack/prompts@1.9.0))(oxfmt@0.82.0)(oxlint@1.97.0(oxlint-tsgolint@7.1.2000))(playwright-core@1.65.2)
@@ -232,14 +232,14 @@ packages:
     peerDependencies:
       '@antelopejs/interface-core': ~0.5.1
 
-  '@antelopejs/mongodb@file:vendor/antelopejs-mongodb-1.9.1.tgz':
-    resolution: {integrity: sha512-JGIu392e8OavA8rM0JnDHptVZCv/tzoXz7oQtYYlVoQ6f7jDDUoaJQNryGGmeLFY85RzWSrr6nDEhaK1xyGSMw==, tarball: file:vendor/antelopejs-mongodb-1.9.1.tgz}
-    version: 1.9.1
+  '@antelopejs/mongodb@file:vendor/antelopejs-mongodb-1.9.3.tgz':
+    resolution: {integrity: sha512-RigzzhFHHbFviNRE7mO55U4sVLI7/iPiN4cPu31HEpiJD8QxPpVEVd+gejswTe4lPUqfiL+cMQ70EnPylZsALg==, tarball: file:vendor/antelopejs-mongodb-1.9.3.tgz}
+    version: 1.9.3
     engines: {node: '>=20.19.0'}
 
-  '@antelopejs/postgres@file:vendor/antelopejs-postgres-0.4.11.tgz':
-    resolution: {integrity: sha512-9yMzJRgV+Bs7ddKz/+5BpM7WqUlBxBtQQTJh5y6842YKXhc/PE6XFclZMIp3qdDNh7PYQjFUyVwaQn70vL360g==, tarball: file:vendor/antelopejs-postgres-0.4.11.tgz}
-    version: 0.4.11
+  '@antelopejs/postgres@file:vendor/antelopejs-postgres-0.4.12.tgz':
+    resolution: {integrity: sha512-d4GBeuD3XLmuhGovBWc98LG7nxef4Lnu0xubX7gHG+c2xHlA2bLGman3YoiALKJW44B/vnOjyB9oprCNj+cnfg==, tarball: file:vendor/antelopejs-postgres-0.4.12.tgz}
+    version: 0.4.12
     engines: {node: '>=22'}
 
   '@antelopejs/tooling-configs@0.11.12':
@@ -3737,7 +3737,7 @@ snapshots:
       - supports-color
     optional: true
 
-  '@antelopejs/mongodb@file:vendor/antelopejs-mongodb-1.9.1.tgz(socks@2.8.11)':
+  '@antelopejs/mongodb@file:vendor/antelopejs-mongodb-1.9.3.tgz(socks@2.8.11)':
     dependencies:
       '@antelopejs/interface-core': 0.5.5
       '@antelopejs/interface-database': 0.4.6(@antelopejs/interface-core@0.5.5)
@@ -3759,7 +3759,7 @@ snapshots:
       - snappy
       - socks
 
-  '@antelopejs/postgres@file:vendor/antelopejs-postgres-0.4.11.tgz':
+  '@antelopejs/postgres@file:vendor/antelopejs-postgres-0.4.12.tgz':
     dependencies:
       '@antelopejs/interface-core': 0.5.5
       '@antelopejs/interface-database': 0.4.6(@antelopejs/interface-core@0.5.5)
