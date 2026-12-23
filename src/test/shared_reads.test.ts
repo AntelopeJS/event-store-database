@@ -218,3 +218,36 @@ describe("reads of a rollup that start together", () => {
     assert.deepEqual(await newer, ["2026-03-09 ada 2", "2026-03-10 ada 1"]);
   });
 });
+
+describe("reads of different ranges of a rollup that start together", () => {
+  beforeEach(() => {
+    mock.timers.enable({ apis: ["Date"], now: NOW });
+  });
+
+  afterEach(() => {
+    mock.timers.reset();
+    mock.restoreAll();
+  });
+
+  it("count the running hour fewer times than once each", async () => {
+    const workspace = await workspaceOf("ada");
+    mock.timers.tick(10 * 60_000);
+    await membersOf(workspace);
+    const counts = mock.method(Query.prototype, "cursor").mock;
+    const from = Array.from(
+      { length: READS },
+      (_, days) => new Date(TODAY.getTime() - days * 86_400_000),
+    );
+
+    const answers = await Promise.all(
+      from.map((from) => membersOf(workspace, { from })),
+    );
+
+    assert.deepEqual(answers[0], ["2026-03-10 ada 1"]);
+    assert.deepEqual(answers[READS - 1], [
+      "2026-03-09 ada 2",
+      "2026-03-10 ada 1",
+    ]);
+    assert.ok(counts.callCount() < READS, `${counts.callCount()} counts`);
+  });
+});
