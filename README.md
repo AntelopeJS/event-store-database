@@ -121,7 +121,7 @@ The collection is named `<schema>__<stream>`, and the index `<field>_<time field
 
 A page sorted by date reads only its own rows. A page sorted by another indexed field is read from the index of that field.
 
-On MongoDB, a page sorted by a field without an index reads every event that matches: 380 ms on 200,000 events, and 12 ms over a range of one day. Give such a read a date range to keep it fast.
+On MongoDB, a page sorted by a field without an index reads every event that matches: on 200,000 events, 380 ms in descending order and 660 ms in ascending order, and about 10 ms over a range of one day. Give such a read a date range to keep it fast.
 
 ## Rollups
 
