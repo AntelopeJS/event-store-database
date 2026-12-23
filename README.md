@@ -94,6 +94,8 @@ A table has these indexes, for a time field named `at`:
 - `<field>_at` serves each `@Filterable()` field, unless it is `json` or marked `@Filterable({ index: false })`.
 - Each group of fields in the `indexes` option of the stream gives one index, named by its fields: `["table", "recordId"]` gives `table_recordId`.
 
+`@antelopejs/mongodb` ends each of these indexes with `_id`, so it builds one index for both `at` and `at_id`.
+
 When reads filter on a group and want the newest events first, end the group with the time field, as in `["table", "recordId", "at"]`. PostgreSQL then reads the page from the index in order.
 
 The module defines the table of a stream at the first call on it, and `@antelopejs/postgres` then builds the missing indexes in the background. `@antelopejs/postgres` skips a build while another one runs on the same schema. The indexes it skipped are built at the next start of the project.
@@ -107,19 +109,19 @@ Mark a field that holds free text, such as an error message, with `@Filterable({
 A stream that gains the mark keeps its events:
 
 - `@antelopejs/postgres` drops the old index in the background, after the first call on the stream. A long text is refused until then.
-- `@antelopejs/mongodb` never drops an index. The old one only takes space. To remove it, run this in `mongosh`, here for the field `errorMessage` of the stream `failures`:
+- `@antelopejs/mongodb` keeps the old index, because no other index replaces it. It only takes space. To remove it, run this in `mongosh`, here for the field `errorMessage` of the stream `failures`:
 
 ```js
-db.getCollection("event-store__failures").dropIndex("errorMessage_at__i");
+db.getCollection("event-store__failures").dropIndex("errorMessage_at__i__id");
 ```
 
-The collection is named `<schema>__<stream>`, and the index `<field>_<time field>__i`.
+The collection is named `<schema>__<stream>`, and the index `<field>_<time field>__i__id`. Version 1.9.2 and earlier of `@antelopejs/mongodb` named it `<field>_<time field>__i`. A database that one of them started can hold the index under that name, or under both. `getIndexes()` on the collection lists the names.
 
 ### Sorted pages
 
-A page sorted by date reads only its own rows. PostgreSQL also reads a page sorted by another indexed field from the index of that field.
+A page sorted by date reads only its own rows. A page sorted by another indexed field is read from the index of that field.
 
-On MongoDB, a page sorted by another field reads every event that matches: 315 ms on 200,000 events, and 4.5 ms over a range of one day. Give such a read a date range to keep it fast.
+On MongoDB, a page sorted by a field without an index reads every event that matches: 380 ms on 200,000 events, and 12 ms over a range of one day. Give such a read a date range to keep it fast.
 
 ## Rollups
 
@@ -209,7 +211,7 @@ Taking a table over changes its indexes, because `@antelopejs/postgres` drops th
 - **A field that is not `@Filterable()` loses its index.**
 - A compound index stays as it is when `indexes` lists its fields in the same order. Otherwise it is dropped.
 
-`@antelopejs/mongodb` drops none, so the table keeps its old indexes beside the new ones.
+`@antelopejs/mongodb` drops an old index only when an index of the stream replaces it. The old index then has the same name, or it is unique and has the same fields. The indexes that version 1.9.2 or earlier built for `actorId_at` or `table_recordId` are replaced this way. The table keeps every other old index beside the new ones, such as `method` beside `method_at`.
 
 While another module still declares the table, that declaration wins. This module then reads and writes the table and changes none of its columns or indexes.
 
