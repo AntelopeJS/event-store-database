@@ -141,6 +141,8 @@ The `aggregate` rows add up 22 calls: one for the 5 plain figures, and one for e
 
 On 2 million events in 30 days, with 25 figures, the first read takes 1.7 s on PostgreSQL.
 
+Every read counts the events of the current hour again. With 112,000 events in that hour and 26 figures, a read takes about 170 ms on PostgreSQL and 1.1 s on MongoDB.
+
 **Reads of the same days of a rollup share one count when one instance gets them together.** A read that arrives while a count runs waits for its end, ten seconds at most, then shares the next count with the others that wait. So a read never misses an event stored before it. With 158,000 new events, 11 reads together take 2.5 s on PostgreSQL and 2.0 s on MongoDB, about as long as one.
 
 Three changes make a read count stored days again:
@@ -157,7 +159,8 @@ A read loads one row for each group and each hour or day of its range, so group 
 
 The database groups the events and computes the figures, four parts of the range at a time. In these cases, the module reads the events and counts them one by one:
 
-- The events to count cover less than four days, such as those of the current hour.
+- The events to count cover less than four days, such as those of the current hour, and the database is MongoDB. It groups so short a range slower than the module counts it.
+- The events to count cover less than four days, and there are fewer than 2,000 of them.
 - A count uses `contains` or `notContains`, or compares a text with `lt`, `lte`, `gt` or `gte`.
 - A count compares a `json` field with `null`.
 - A group, a figure or a count reads an element of a list, as in `items.0`.
