@@ -85,6 +85,18 @@ Each stream has a table of its name, with one column per declared field.
 
 The module keeps its own notes in the schema `event-store-database`: the declared fields and rollups of each stream, the turn of the nightly purge, and the [figures of rollups](#rollups).
 
+### Ids on MongoDB
+
+**On MongoDB, an `_id` is unique across all the workspaces of a stream**, because they share one collection. On PostgreSQL, each workspace has its own table, so two of them can hold the same `_id`. The ids that the event store generates never collide.
+
+An `append` that gives an `_id` which another workspace holds stores every other event, then rejects with an error that names the refused `_id`. Give that event another `_id`.
+
+`CopyEventStreams` keeps the `_id` of each event, so a copy to MongoDB can meet the same refusal:
+
+- The copy of that stream stops there. The other events of the page are stored. The later pages of the workspace and the workspaces after it are not copied.
+- The other streams are copied, then the call rejects with an `AggregateError` that holds the refusal.
+- A second run stops at the same event. Purge it from the source, and append it again under another `_id`.
+
 ### Indexes
 
 A table has these indexes, for a time field named `at`:

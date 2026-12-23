@@ -6,7 +6,7 @@ import type {
 
 import { AggregateEvents } from "./aggregate";
 import type { EventSchemas } from "./event-schemas";
-import { InsertMissing } from "./insert-missing";
+import { InsertMissing, RefuseTaken } from "./insert-missing";
 import type { Rollups } from "./rollups";
 import { ReadPage, SelectEvents } from "./selection";
 import { IsContainer, StoredEventOf } from "./stored-event";
@@ -54,16 +54,21 @@ export function CreateProvider(
       register: (name, definition) => streams.register(name, definition),
       unregister: (name) => streams.unregister(name),
     },
-    append: (partition, events) =>
-      schemas.withNewTable(partition, (source) =>
+    append: async (partition, events) => {
+      const taken = await schemas.withNewTable(partition, (source) =>
         rollups.whileAppending(source, events, async () => {
+          const refused: string[] = [];
           for (const batch of batchesOf(events)) {
-            await InsertMissing(source.table, batch, (rows) =>
+            const ids = await InsertMissing(source.table, batch, (rows) =>
               source.table.insert(rows).run(),
             );
+            refused.push(...ids);
           }
+          return refused;
         }),
-      ),
+      );
+      RefuseTaken(taken);
+    },
     read: (selection, page) =>
       schemas.withTable(selection, async ({ table, definition }) => {
         const rows = await ReadPage(table, definition, selection, page);
