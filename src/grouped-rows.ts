@@ -23,7 +23,7 @@ import {
   type RowProxy,
   ValueAt,
 } from "./conditions";
-import { type EventSource, EventsIn } from "./event-source";
+import { type EventSource, EventsIn, type FirstEvent } from "./event-source";
 import type { EventRow } from "./event-table";
 import {
   type FieldCondition,
@@ -34,7 +34,14 @@ import {
 import { IsContainer } from "./stored-event";
 import type { PlainFigure, Rollup, RollupRow, RollupRows } from "./rollup-rows";
 import { LATEST } from "./selection";
-import { DAY, HOUR, Overlap, StartsIn, type TimeRange } from "./time-range";
+import {
+  DAY,
+  HOUR,
+  Overlap,
+  PartsOf,
+  StartsIn,
+  type TimeRange,
+} from "./time-range";
 
 type FieldValue = ValueProxy<EventScalar | null>;
 type Test = ValueProxy<boolean>;
@@ -48,6 +55,7 @@ interface GroupedRow {
 }
 
 const PARTS_AT_ONCE = 4;
+const EVENTS_PER_PART = 2000;
 const MOST_ROUNDS = 8;
 const LIST_INDEX = /\.\d+(?:\.|$)/;
 
@@ -220,9 +228,26 @@ function rowOf(
   };
 }
 
-function partsOf(range: TimeRange): TimeRange[] {
+/**
+ * The parts to group a range in, none when the module counts it faster. MongoDB,
+ * which ranks `null`, groups one part slower than the module counts it, whatever
+ * its size. SQL databases group it faster once it holds enough events.
+ */
+async function partsOf(
+  source: EventSource,
+  range: TimeRange,
+  { ranksNull }: FirstEvent,
+): Promise<TimeRange[]> {
   const days = (range.to - range.from) / DAY;
-  if (!Number.isFinite(days) || days < PARTS_AT_ONCE) return [];
+  if (!Number.isFinite(days) || days < PARTS_AT_ONCE) {
+    if (ranksNull || range.from >= range.to) return [];
+    const events = await EventsIn(source, range)
+      .slice(0, PARTS_AT_ONCE * EVENTS_PER_PART)
+      .count()
+      .run();
+    if (events < EVENTS_PER_PART) return [];
+    return PartsOf(range, Math.floor(events / EVENTS_PER_PART));
+  }
   const rounds = Math.min(MOST_ROUNDS, Math.floor(days / PARTS_AT_ONCE));
   const hours = Math.ceil((days * 24) / (rounds * PARTS_AT_ONCE));
   const length = hours * HOUR;
@@ -235,17 +260,18 @@ function partsOf(range: TimeRange): TimeRange[] {
  * The rows that the database counts from the events of a range, a few parts of it
  * at a time. It gives nothing when they could differ from those that `rowOf` of
  * the rollup gives for each event, when the database refuses the query, or when
- * the range is short: MongoDB groups a single part slower than Node counts it.
+ * the module counts the range faster.
  */
 export async function GroupedRows(
   source: EventSource,
   range: TimeRange,
   rollup: Rollup,
+  first: FirstEvent,
 ): Promise<RollupRows | undefined> {
   const { definition } = source;
-  const parts = partsOf(range);
-  if (parts.length === 0) return undefined;
   if (!isGroupable(definition, rollup.schema)) return undefined;
+  const parts = await partsOf(source, range, first);
+  if (parts.length === 0) return undefined;
   const rows = rollup.gathered();
   const waiting = parts.values();
   let isAnswered = true;

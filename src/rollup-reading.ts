@@ -5,7 +5,12 @@ import {
   SETTLED_AFTER_MS,
   type StateOfDay,
 } from "./event-changes";
-import { EachEventIn, type EventSource, FirstEventIn } from "./event-source";
+import {
+  EachEventIn,
+  type EventSource,
+  type FirstEvent,
+  FirstEventIn,
+} from "./event-source";
 import { GroupedRows } from "./grouped-rows";
 import { ChunksOf, KeptRows } from "./kept-rows";
 import { type Rollup, type RollupRow, RowKey, RowsFrom } from "./rollup-rows";
@@ -71,8 +76,9 @@ export class RollupReading {
     const today = StartOf(now, DAY);
     const thisHour = StartOf(now, HOUR);
     const oldest = today - LONGEST_STORED_MS;
+    const count = (range: TimeRange) => this.count(range, first);
     const { to } = wanted;
-    const from = StartOf(first, DAY);
+    const from = StartOf(first.time, DAY);
     const ended = Overlap({ from, to }, { from: oldest, to: today });
     const hours = Overlap({ from, to }, { from: today, to: thisHour });
 
@@ -82,14 +88,14 @@ export class RollupReading {
       [...StartsIn(ended, DAY), today],
     );
     return [
-      ...(await this.count({ from, to: Math.min(to, oldest) })),
+      ...(await count({ from, to: Math.min(to, oldest) })),
       ...(await this.storedOrRead(EVENTS_BY_DAY, ended, stateOf, (days) =>
-        this.readDays(days, (range) => this.count(range)),
+        this.readDays(days, count),
       )),
       ...(await this.storedOrRead(EVENTS_BY_HOUR, hours, stateOf, (starts) =>
-        this.countHours(starts),
+        this.countHours(starts, count),
       )),
-      ...(await this.count({ from: Math.max(from, thisHour), to })),
+      ...(await count({ from: Math.max(from, thisHour), to })),
     ];
   }
 
@@ -116,8 +122,11 @@ export class RollupReading {
     ];
   }
 
-  private async count(range: TimeRange): Promise<RollupRow[]> {
-    const grouped = await GroupedRows(this.source, range, this.rollup);
+  private async count(
+    range: TimeRange,
+    first: FirstEvent,
+  ): Promise<RollupRow[]> {
+    const grouped = await GroupedRows(this.source, range, this.rollup, first);
     if (grouped) return [...grouped];
     const rows = this.rollup.gathered();
     await EachEventIn(this.source, range, this.rollup.columns, (event) => {
@@ -139,10 +148,13 @@ export class RollupReading {
     return spans;
   }
 
-  private async countHours(hours: readonly number[]): Promise<RowsByStart> {
+  private async countHours(
+    hours: readonly number[],
+    count: (range: TimeRange) => Promise<RollupRow[]>,
+  ): Promise<RowsByStart> {
     const spans: RowsByStart = new Map();
     for (const from of hours) {
-      spans.set(from, await this.count({ from, to: from + HOUR }));
+      spans.set(from, await count({ from, to: from + HOUR }));
     }
     return spans;
   }

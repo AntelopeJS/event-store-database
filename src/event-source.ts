@@ -48,19 +48,29 @@ export function EventsOf(
   });
 }
 
-/** When the first event of a range happened. */
+export interface FirstEvent {
+  time: number;
+  /** Whether the database orders `null` among values, as MongoDB does and SQL does not. */
+  ranksNull: boolean;
+}
+
 export async function FirstEventIn(
   source: EventSource,
   range: TimeRange,
-): Promise<number | undefined> {
+): Promise<FirstEvent | undefined> {
   const { timeField } = source.definition;
   const [first] = await EventsIn(source, range)
     .orderBy(timeField, "asc")
     .slice(0, 1)
-    .pluck(timeField)
-    .cast<EventRow>()
+    .map((event) => {
+      const time = event.key(timeField);
+      return {
+        time: time.cast<Date>(),
+        ranksNull: time.cast<string | null>().gt(null).default(false),
+      };
+    })
     .run();
-  return first && TimeOf(source, first);
+  return first && { ...first, time: first.time.getTime() };
 }
 
 /** Reads some fields of each event of a range, without holding all the events. */
