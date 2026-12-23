@@ -13,7 +13,9 @@ import {
 } from "./event-source";
 import { GroupedRows } from "./grouped-rows";
 import { ChunksOf, KeptRows } from "./kept-rows";
-import { type Rollup, type RollupRow, RowKey, RowsFrom } from "./rollup-rows";
+import { ParsedSpans } from "./parsed-spans";
+import { type Rollup, type RollupRow, RowKey } from "./rollup-rows";
+import { SharedRuns } from "./shared-runs";
 import {
   DAY,
   HOUR,
@@ -35,6 +37,12 @@ const LONGEST_STORED_MS = 3660 * DAY;
 const LONGEST_ROWS = 4_000_000;
 const SPANS_PER_INSERT = 10;
 
+/** What the reads of an instance share. */
+export class SharedReading {
+  readonly parsed = new ParsedSpans();
+  readonly runningHours = new SharedRuns<readonly RollupRow[]>();
+}
+
 /** One read of a rollup. It counts only the events that no read before it counted. */
 export class RollupReading {
   private readonly spans;
@@ -45,6 +53,7 @@ export class RollupReading {
     private readonly changes: EventChanges,
     private readonly source: EventSource,
     private readonly rollup: Rollup,
+    private readonly shared: SharedReading,
   ) {
     this.spans = notes.table("counted_spans");
     this.kept = new KeptRows(
@@ -62,6 +71,7 @@ export class RollupReading {
   async rows(wanted: TimeRange): Promise<RollupRow[]> {
     const counted = await this.countedRows(wanted);
     const kept = await this.keptRows(wanted);
+    if (kept.length === 0) return counted;
     const countedBuckets = new Set(counted.map(({ start }) => start));
     const replaced = new Set(
       kept.filter(({ start }) => countedBuckets.has(start)).map(RowKey),
@@ -95,8 +105,29 @@ export class RollupReading {
       ...(await this.storedOrRead(EVENTS_BY_HOUR, hours, stateOf, (starts) =>
         this.countHours(starts, count),
       )),
-      ...(await count({ from: Math.max(from, thisHour), to })),
+      ...(await this.countRunningHour(
+        { from: Math.max(from, thisHour), to },
+        first,
+      )),
     ];
+  }
+
+  /**
+   * The rows of what is not over yet, which no span keeps. Reads of any range
+   * that start together count it once.
+   */
+  private countRunningHour(
+    range: TimeRange,
+    first: FirstEvent,
+  ): Promise<readonly RollupRow[]> {
+    const key = PartitionKey(
+      this.source.partition,
+      this.rollup.name,
+      this.rollup.signature,
+      range.from,
+      range.to,
+    );
+    return this.shared.runningHours.run(key, () => this.count(range, first));
   }
 
   private async keptRows(wanted: TimeRange): Promise<RollupRow[]> {
@@ -181,7 +212,7 @@ export class RollupReading {
       )
       .run();
     const known = new Map(found.map((span) => [span.start.getTime(), span]));
-    const rows: RollupRow[][] = [];
+    const rows: (readonly RollupRow[])[] = [];
     const missing: number[] = [];
     for (const start of starts) {
       const stored = this.rowsOf(known.get(start), stateOf);
@@ -199,10 +230,10 @@ export class RollupReading {
   private rowsOf(
     span: CountedSpan | undefined,
     stateOf: StateOfDay,
-  ): RollupRow[] | undefined {
+  ): readonly RollupRow[] | undefined {
     if (!span || span.signature !== this.rollup.signature) return undefined;
     const { basis } = stateOf(StartOf(span.start.getTime(), DAY));
-    return span.basis === basis ? RowsFrom(span.rows) : undefined;
+    return span.basis === basis ? this.shared.parsed.rowsOf(span) : undefined;
   }
 
   private async store(

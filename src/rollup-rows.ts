@@ -320,21 +320,18 @@ export class Rollup {
     );
     return [...merging]
       .map(({ groups, figures }) => {
-        const values = new Map<string, PlainValue>();
+        const values: Record<string, PlainValue> = {};
         for (const [index, { name }] of splits.entries()) {
-          values.set(name, groups[index]);
+          values[name] = groups[index];
         }
         for (const [index, figure] of this.figures.entries()) {
-          values.set(figure.name, answerOf(figure, figures[index]));
+          values[figure.name] = answerOf(figure, figures[index]);
         }
         return values;
       })
       .sort((left, right) => {
         for (const { field, direction } of order) {
-          const difference = Compare(
-            left.get(field) ?? null,
-            right.get(field) ?? null,
-          );
+          const difference = Compare(left[field] ?? null, right[field] ?? null);
           if (difference !== 0) {
             return direction === "asc" ? difference : -difference;
           }
@@ -342,14 +339,13 @@ export class Rollup {
         return 0;
       })
       .slice(0, limit)
-      .map((values) =>
-        Object.fromEntries(
-          [...values].map(([name, value]) => [
-            name,
-            datedIf<EventScalar | null>(dates.has(name), value),
-          ]),
-        ),
-      );
+      .map((values) => {
+        const row: EventAggregateRow = values;
+        for (const name of dates) {
+          row[name] = datedIf(true, values[name]);
+        }
+        return row;
+      });
   }
 
   private splitOn(name: string): Split {

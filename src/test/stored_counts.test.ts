@@ -162,6 +162,20 @@ describe("the stored counts of a rollup", () => {
     assert.ok((await pageDays()).includes("5 /a be 3 0 30"));
   });
 
+  it("never come back once another restore has replaced them", async () => {
+    const restore = (visits: number) =>
+      GetEventRollup(PageDays, workspace).restore([
+        { start: daysAgo(5), page: "/old", country: "fr", visits },
+      ]);
+    for (const visits of [7, 9]) {
+      await restore(visits);
+      for (let read = 0; read < 3; read++) {
+        const rows = await pageDays();
+        assert.ok(rows.includes(`5 /old fr ${visits} 0 0`), rows.join("\n"));
+      }
+    }
+  });
+
   const reachingThem: [
     what: string,
     set: Partial<Pick<Visit, "ms" | "origin" | "page" | "status">>,

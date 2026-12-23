@@ -25,7 +25,7 @@ import {
 import type { EventRow } from "./event-table";
 import { PlainOf } from "./event-values";
 import { ChangeInParts, type CheckTurn, KeptRows } from "./kept-rows";
-import { RollupReading } from "./rollup-reading";
+import { RollupReading, SharedReading } from "./rollup-reading";
 import { Rollup, type RollupRow } from "./rollup-rows";
 import { SharedRuns } from "./shared-runs";
 import {
@@ -64,6 +64,7 @@ function keptRowsOf(
 export class Rollups {
   private readonly changes: EventChanges;
   private readonly readings = new SharedRuns<readonly RollupRow[]>();
+  private readonly shared = new SharedReading();
 
   constructor(private readonly open: () => Promise<Notes>) {
     this.changes = new EventChanges(open);
@@ -95,7 +96,9 @@ export class Rollups {
       days.to,
     );
     const rows = await this.readings.run(key, () =>
-      new RollupReading(notes, this.changes, source, rollup).rows(days),
+      new RollupReading(notes, this.changes, source, rollup, this.shared).rows(
+        days,
+      ),
     );
     return rollup.answer(rows.filter(rollup.selector(selection)), request);
   }
