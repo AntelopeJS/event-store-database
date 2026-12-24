@@ -4,6 +4,7 @@ export const SHARED = {
   ownerFirst: { schema: "shared-owner-first", stream: "audit_owner_first" },
   storeFirst: { schema: "shared-store-first", stream: "audit_store_first" },
   refused: { schema: "shared-refused", stream: "audit_refused" },
+  started: { schema: "shared-started", stream: "audit_started" },
 } as const;
 
 export const NEIGHBOUR_TABLE = "mcp_action_proposals";

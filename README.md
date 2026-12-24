@@ -110,7 +110,14 @@ A table has these indexes, for a time field named `at`:
 
 When reads filter on a group and want the newest events first, end the group with the time field, as in `["table", "recordId", "at"]`. PostgreSQL then reads the page from the index in order.
 
-The module defines the table of a stream at the first call on it, and `@antelopejs/postgres` then builds the missing indexes in the background. `@antelopejs/postgres` skips a build while another one runs on the same schema. The indexes it skipped are built at the next start of the project.
+**The module defines the tables of the declared streams while the project starts.** The table of a stream declared later is defined at the first call on it. The database decides when the missing indexes are ready:
+
+- `@antelopejs/mongodb` builds them before the start ends. Four indexes on 400,000 audit events take about 3 s.
+- `@antelopejs/postgres` builds them in the background, sometimes after the start, and no read or write waits. It skips a build while another one runs on the same schema, and builds those indexes at the next start of the project.
+
+AntelopeJS stops a project when a module takes more than 120 s to start. MongoDB finishes a longer build anyway, and the next start finds the indexes.
+
+When the database refuses the table of a stream, the start logs the error and goes on.
 
 ### Long texts
 
@@ -120,7 +127,7 @@ Mark a field that holds free text, such as an error message, with `@Filterable({
 
 A stream that gains the mark keeps its events:
 
-- `@antelopejs/postgres` drops the old index in the background, after the first call on the stream. A long text is refused until then.
+- `@antelopejs/postgres` drops the old index in the background, once the module has defined the table. A long text is refused until then.
 - `@antelopejs/mongodb` keeps the old index, because no other index replaces it. It only takes space. To remove it, run this in `mongosh`, here for the field `errorMessage` of the stream `failures`:
 
 ```js
