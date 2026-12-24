@@ -27,9 +27,9 @@ Modules write audit trails, request logs and tracking events through the [event 
 This package requires Node.js `>=24`.
 <!-- antelopejs-docs-node:end -->
 
-The project also needs a module that provides `@antelopejs/interface-database`. The conformance suite of the event store runs against two of them:
+The project also needs a module that provides `@antelopejs/interface-database`. The conformance suite runs against two of them:
 
-- [`@antelopejs/postgres`](https://github.com/AntelopeJS/postgres). A release that refuses `filter` on the rows of a group gives the same figures, but the [first read of a rollup](#what-the-database-counts) takes longer. Version 0.4.13 and earlier read a condition `in` without the index of its field.
+- [`@antelopejs/postgres`](https://github.com/AntelopeJS/postgres). A release that refuses `filter` on the rows of a group gives the same figures, but the [first read of a rollup](#what-the-database-counts) takes longer. Up to 0.4.14, a condition `in` uses no index.
 - [`@antelopejs/mongodb`](https://github.com/AntelopeJS/mongodb), from the first release with the chained `orderBy` fix. An older release returns events of the same date in no fixed order.
 
 The other database modules are untested.
