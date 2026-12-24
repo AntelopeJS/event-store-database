@@ -24,7 +24,7 @@ Modules write audit trails, request logs and tracking events through the [event 
 
 <!-- antelopejs-docs-node:start -->
 
-This package requires Node.js `>=22`.
+This package requires Node.js `>=24`.
 <!-- antelopejs-docs-node:end -->
 
 The project also needs a module that provides `@antelopejs/interface-database`. The conformance suite of the event store runs against two of them:
