@@ -57,11 +57,13 @@ async function whenIndexed(
   schema: EventSchema,
   deadline: Promise<void>,
 ): Promise<void> {
-  const late = deadline.then(() => {
-    throw new Error(`no answer ${LONGEST_START_S} s into the start`);
-  });
   try {
-    await Promise.race([schema.waitForIndexes().run(), late]);
+    await Promise.race([
+      schema.waitForIndexes().run(),
+      deadline.then(() => {
+        throw new Error(`no answer ${LONGEST_START_S} s into the start`);
+      }),
+    ]);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     Logging.Warn(
