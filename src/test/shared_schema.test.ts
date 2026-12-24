@@ -64,6 +64,21 @@ describe("a schema shared with another module", () => {
     assert.deepEqual(await goneSince(previous, id), []);
   });
 
+  it("lets the other module read its tables while both define the schema", async () => {
+    const { schema: id, stream } = SHARED.storeFirst;
+    const events = GetEventStream(auditStream(stream, id), WORKSPACE);
+    await events.count();
+
+    const owner = new Schema(id, tables);
+
+    const [rows, counted] = await Promise.all([
+      neighbourRows(owner),
+      events.count(),
+    ]);
+    assert.deepEqual(rows, NEIGHBOUR_ROWS);
+    assert.equal(counted, AUDIT_ROWS.length);
+  });
+
   it("rejects the calls on a table the database refuses, and leaves the other module alone", async () => {
     const { schema: id, stream } = SHARED.refused;
     const previous = await listingOf(id);
