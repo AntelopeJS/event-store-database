@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.1
+
+[compare changes](https://github.com/AntelopeJS/event-store-database/compare/v0.1.0...v0.1.1)
+
+### 🩹 Fixes
+
+- Build the tables of the declared streams while the project starts ([#19](https://github.com/AntelopeJS/event-store-database/pull/19))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v0.1.0
 
 ### 🚀 Enhancements

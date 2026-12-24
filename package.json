@@ -1,6 +1,6 @@
 {
   "name": "@antelopejs/event-store-database",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Default event store of AntelopeJS: keeps logs and event data in the project's main database",
   "keywords": [
     "antelopejs",
