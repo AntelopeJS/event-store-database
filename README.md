@@ -224,8 +224,8 @@ Here is a nightly purge of 130,000 events in 19 days, about 6,800 a day:
 
 | Stream           | PostgreSQL | MongoDB |
 | ---------------- | ---------- | ------- |
-| Without a rollup | 0.3 s      | 7.9 s   |
-| With a rollup    | 3.9 s      | 11.1 s  |
+| Without a rollup | 1.1 s      | 5.7 s   |
+| With a rollup    | 2.7 s      | 9.7 s   |
 
 The purge also reads the kept rows of a stream to find its workspaces, which takes 1 s for 366,000 rows on MongoDB.
 
@@ -256,7 +256,7 @@ If a field has another type than its column, PostgreSQL refuses the table. Every
 
 Once a night, the module reads the retention of each stream and deletes the events that are too old. A retention can be a number of days, `"forever"`, or a function that answers for each workspace. One instance of the project takes the turn of the night and the others skip it. If no instance runs at `purgeHour`, the first one to run later catches up. If a purge fails, an instance tries again six hours after it began.
 
-When the stream declares a rollup, the module takes one day at a time: it stores the figures of the day, then deletes the events it counted. If an instance dies in between, the next purge goes on from there, and no figure is lost or counted twice.
+The module takes one day at a time. With a rollup, it stores the figures of the day, then deletes the events it counted. If an instance dies in between, the next purge goes on, and no figure is lost or counted twice.
 
 The purge finds the workspaces of a stream among the instances of its schema. An instance that no module created with `createInstance` can be read, but the purge does not see it.
 

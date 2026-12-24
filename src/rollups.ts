@@ -137,24 +137,21 @@ export class Rollups {
   async expire(source: EventSource, to: Date): Promise<void> {
     const expired = RangeOf({ to });
     if (!source.stored.rollups) {
-      if (await this.isOutdated(source)) return;
-      await EventsIn(source, expired).delete().run();
+      await this.eachExpiredDay(source, expired, async (day) => {
+        await EventsIn(source, day).delete().run();
+      });
       return;
     }
     if ((await FirstEventIn(source, expired)) === undefined) return;
-    await this.inTurn(source.partition, async (writing) => {
-      for (;;) {
-        const first = await FirstEventIn(source, expired);
-        if (first === undefined || (await this.isOutdated(source))) return;
-        const start = StartOf(first.time, DAY);
-        const day = Overlap({ from: start, to: start + DAY }, expired);
-        await this.changes.whileChangingKept(source.partition, [start], () =>
-          this.changes.whileChangingEvents(source.partition, start, () =>
+    await this.inTurn(source.partition, (writing) =>
+      this.eachExpiredDay(source, expired, (day) =>
+        this.changes.whileChangingKept(source.partition, [day.from], () =>
+          this.changes.whileChangingEvents(source.partition, day.from, () =>
             this.expireDay(source, day, writing),
           ),
-        );
-      }
-    });
+        ),
+      ),
+    );
   }
 
   /**
@@ -299,6 +296,23 @@ export class Rollups {
         (figure) => !Object.hasOwn(knownFigures, figure),
       );
     });
+  }
+
+  /**
+   * Runs `expire` on the expired events of one day at a time, the oldest first,
+   * so no statement takes a whole backlog.
+   */
+  private async eachExpiredDay(
+    source: EventSource,
+    expired: TimeRange,
+    expire: (day: TimeRange) => Promise<void>,
+  ): Promise<void> {
+    for (;;) {
+      const first = await FirstEventIn(source, expired);
+      if (first === undefined || (await this.isOutdated(source))) return;
+      const start = StartOf(first.time, DAY);
+      await expire(Overlap({ from: start, to: start + DAY }, expired));
+    }
   }
 
   private async expireDay(

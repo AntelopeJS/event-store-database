@@ -263,26 +263,58 @@ describe("the retention that an older instance applies", () => {
     });
   }
 
-  it("stops at the day under way when a newer one declares a rollup", async () => {
-    const days = Array.from({ length: 60 }, (_, index) => 70 - index);
-    const older = instanceDeclaring(partition.stream, ROUTE_DAYS);
-    await older.append(
-      partition,
-      days.map((day) => call(day, "bob")),
-    );
-    const expiring = older.expireEvents(partition, daysAgo(2));
-    while ((await eventsLeft(older)) === days.length) await sleep(1);
+  for (const [known, before, since] of [
+    ["no rollup", {}, USER_DAYS],
+    ["a rollup", ROUTE_DAYS, { ...ROUTE_DAYS, ...USER_DAYS }],
+  ] as const) {
+    it(`stops at the day under way when it knows ${known} and a newer one declares one`, async () => {
+      const days = Array.from({ length: 60 }, (_, index) => 70 - index);
+      const older = instanceDeclaring(partition.stream, before);
+      await older.append(
+        partition,
+        days.map((day) => call(day, "bob")),
+      );
+      const expiring = older.expireEvents(partition, daysAgo(2));
+      while ((await eventsLeft(older)) === days.length) await sleep(1);
 
-    const newer = instanceDeclaring(partition.stream, {
-      ...ROUTE_DAYS,
-      ...USER_DAYS,
+      const newer = instanceDeclaring(partition.stream, since);
+      const { length: declaredWith } = await userDayRows(newer, partition);
+      await expiring;
+
+      const { length: kept } = await userDayRows(newer, partition);
+      assert.ok(declaredWith > 2, `${declaredWith} days left to expire`);
+      assert.ok(kept >= declaredWith - 1, `${kept} of ${declaredWith} days`);
     });
-    const { length: declaredWith } = await userDayRows(newer, partition);
-    await expiring;
+  }
 
-    const { length: kept } = await userDayRows(newer, partition);
-    assert.ok(declaredWith > 2, `${declaredWith} days left to expire`);
-    assert.ok(kept >= declaredWith - 1, `${kept} of ${declaredWith} days`);
+  it("deletes the events before a bound inside a day when the stream has no rollup", async () => {
+    const instance = instanceDeclaring(partition.stream, {});
+    const bound = daysAgo(2).getTime() + MS_PER_DAY / 2;
+    const at = (_id: string, time: number): StoredEvent => ({
+      ...call(0, "bob"),
+      _id,
+      at: new Date(time),
+    });
+    await instance.append(partition, [
+      at("six days old", daysAgo(6).getTime()),
+      at("end of a day", daysAgo(4).getTime() - 1),
+      at("start of the next", daysAgo(4).getTime()),
+      at("just before the bound", bound - 1),
+      at("at the bound", bound),
+      at("later that day", bound + 1),
+      at("the next day", daysAgo(1).getTime()),
+    ]);
+
+    await instance.expireEvents(partition, new Date(bound));
+
+    const events = await instance.read(
+      { ...partition, filter: [] },
+      { limit: 10, offset: 0, sort: { field: "at", direction: "asc" } },
+    );
+    assert.deepEqual(
+      events.map(({ _id }) => _id),
+      ["at the bound", "later that day", "the next day"],
+    );
   });
 
   for (const [when, first, last] of [
