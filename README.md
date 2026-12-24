@@ -284,6 +284,8 @@ MONGO_TEST_URL="mongodb://localhost:27017/?replicaSet=rs0" \
 pnpm test
 ```
 
+The tests refuse a MongoDB that may open fewer than 64,000 files. With Docker, start it with `--ulimit nofile=64000:64000`.
+
 After a build, `pnpm run test:mongodb` runs the tests on MongoDB alone.
 
 The tests write rows with the table declarations of `@antelopejs/dms` and `@antelopejs/dms-api`. Keep both at a version that still declares its log table.
