@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { Logging } from "@antelopejs/interface-core/logging";
 import { Schema } from "@antelopejs/interface-database";
 import type {
   EventPartition,
@@ -85,6 +86,21 @@ export class EventSchemas {
   private readonly outsideCallerContext = AsyncLocalStorage.snapshot();
 
   constructor(private readonly streams: EventStreams) {}
+
+  /**
+   * Defines the table of every declared stream, so that no call on a stream has
+   * to build it. A stream that fails is logged, and the next call on it answers
+   * with the error or defines its table.
+   */
+  async defineDeclared(): Promise<void> {
+    await Promise.all(
+      this.streams.definitions().map(({ name }) =>
+        this.listInstances(name).catch((error: unknown) => {
+          Logging.Error(`Event stream ${name} is not ready:`, error);
+        }),
+      ),
+    );
+  }
 
   /** Runs `work` on the table that holds a partition, once its workspace is listed. */
   async withNewTable<Result>(
@@ -173,6 +189,10 @@ export class EventSchemas {
     return opening;
   }
 
+  /**
+   * Waits for the current definition before it replaces it: a database module can
+   * refuse the calls that wait for a definition which is replaced meanwhile.
+   */
   private async define(schemaId: string): Promise<EventSchema> {
     const streams = await this.streams.allAdmitted();
     const current = Schema.list().get(schemaId);
@@ -185,6 +205,10 @@ export class EventSchemas {
       return !table || (IsEventTable(table) && table !== this.tableOf(stream));
     });
     if (current && added.length === 0) return current;
+    if (current) {
+      await whenAccepted(current).catch(() => undefined);
+      if (!isCurrent(current)) return this.define(schemaId);
+    }
     const schema = new Schema(schemaId, {
       ...defined,
       ...Object.fromEntries(
