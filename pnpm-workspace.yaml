@@ -3,7 +3,3 @@ minimumReleaseAgeExclude:
   - "@antelopejs/*"
 allowBuilds:
   lefthook: false
-overrides:
-  "@antelopejs/interface-event-store": file:vendor/antelopejs-interface-event-store-0.1.0.tgz
-  "@antelopejs/mongodb": file:vendor/antelopejs-mongodb-1.9.3.tgz
-  "@antelopejs/postgres": file:vendor/antelopejs-postgres-0.4.12.tgz

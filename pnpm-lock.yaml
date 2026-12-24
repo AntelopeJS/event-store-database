@@ -4,11 +4,6 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-overrides:
-  '@antelopejs/interface-event-store': file:vendor/antelopejs-interface-event-store-0.1.0.tgz
-  '@antelopejs/mongodb': file:vendor/antelopejs-mongodb-1.9.3.tgz
-  '@antelopejs/postgres': file:vendor/antelopejs-postgres-0.4.12.tgz
-
 importers:
 
   .:
@@ -20,8 +15,8 @@ importers:
         specifier: ~0.4.6
         version: 0.4.6(@antelopejs/interface-core@0.5.5)
       '@antelopejs/interface-event-store':
-        specifier: file:vendor/antelopejs-interface-event-store-0.1.0.tgz
-        version: file:vendor/antelopejs-interface-event-store-0.1.0.tgz(@antelopejs/interface-core@0.5.5)
+        specifier: ~0.1.0
+        version: 0.1.0(@antelopejs/interface-core@0.5.5)
     devDependencies:
       '@antelopejs/core':
         specifier: ~1.26.0
@@ -36,11 +31,11 @@ importers:
         specifier: ~0.6.0
         version: 0.6.0(@antelopejs/interface-api@0.4.0(@antelopejs/interface-core@0.5.5))(@antelopejs/interface-core@0.5.5)(@antelopejs/interface-database@0.4.6(@antelopejs/interface-core@0.5.5))
       '@antelopejs/mongodb':
-        specifier: file:vendor/antelopejs-mongodb-1.9.3.tgz
-        version: file:vendor/antelopejs-mongodb-1.9.3.tgz(socks@2.8.11)
+        specifier: ~1.9.4
+        version: 1.9.4(socks@2.8.11)
       '@antelopejs/postgres':
-        specifier: file:vendor/antelopejs-postgres-0.4.12.tgz
-        version: file:vendor/antelopejs-postgres-0.4.12.tgz
+        specifier: ~0.4.13
+        version: 0.4.13
       '@antelopejs/tooling-configs':
         specifier: ~0.11.8
         version: 0.11.12(eslint-plugin-perfectionist@5.14.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.9.3))(knip@6.57.0(@clack/prompts@1.9.0))(oxfmt@0.82.0)(oxlint@1.97.0(oxlint-tsgolint@7.1.2000))(playwright-core@1.65.2)
@@ -213,9 +208,9 @@ packages:
     peerDependencies:
       '@antelopejs/interface-core': ~0.5.1
 
-  '@antelopejs/interface-event-store@file:vendor/antelopejs-interface-event-store-0.1.0.tgz':
-    resolution: {integrity: sha512-VlmIaGCq4m2POVgws2OOP2FxCXy+J1WPN5vmIpPKkhp7QmtsX/ut1smYqYFGMZkgva3fetKhyi2jjjV8QzatKQ==, tarball: file:vendor/antelopejs-interface-event-store-0.1.0.tgz}
-    version: 0.1.0
+  '@antelopejs/interface-event-store@0.1.0':
+    resolution: {integrity: sha512-W66KbrwFYXsST1ec41pSBUxDPvhHgbI6I2laeZfdixiY25T42PFPhdnwAcLbbNzxQN0wHhLq1QSs0/8dwB7U5Q==}
+    engines: {node: '>=24'}
     peerDependencies:
       '@antelopejs/interface-core': ~0.5.1
 
@@ -232,14 +227,12 @@ packages:
     peerDependencies:
       '@antelopejs/interface-core': ~0.5.1
 
-  '@antelopejs/mongodb@file:vendor/antelopejs-mongodb-1.9.3.tgz':
-    resolution: {integrity: sha512-9AGl6UowJ8n1ybjDIXzpE75f7pRroww449eMdcd4zvf2xR5G71QJg34m5PbYi5ytOECpS9z/HkZ9oSF12uIUQg==, tarball: file:vendor/antelopejs-mongodb-1.9.3.tgz}
-    version: 1.9.3
+  '@antelopejs/mongodb@1.9.4':
+    resolution: {integrity: sha512-Tp08PR/D/2tlI4RfgKJELsL3g9MtZVCTWPE6PSUoN3g/KAZM50c+LONRTyclNeRcyswkCY/0sM7dATqx6cW7HA==}
     engines: {node: '>=20.19.0'}
 
-  '@antelopejs/postgres@file:vendor/antelopejs-postgres-0.4.12.tgz':
-    resolution: {integrity: sha512-d4GBeuD3XLmuhGovBWc98LG7nxef4Lnu0xubX7gHG+c2xHlA2bLGman3YoiALKJW44B/vnOjyB9oprCNj+cnfg==, tarball: file:vendor/antelopejs-postgres-0.4.12.tgz}
-    version: 0.4.12
+  '@antelopejs/postgres@0.4.13':
+    resolution: {integrity: sha512-9AxD0Ahd4URb5xFGZAjJDIhIxg8lMZebEgvP3BK7y3Qsrk0GsaVPKFxXhHxxH5olAjNqR7YL1UX0w4RyvPIhdQ==}
     engines: {node: '>=22'}
 
   '@antelopejs/tooling-configs@0.11.12':
@@ -3708,7 +3701,7 @@ snapshots:
     dependencies:
       '@antelopejs/interface-core': 0.5.5
 
-  '@antelopejs/interface-event-store@file:vendor/antelopejs-interface-event-store-0.1.0.tgz(@antelopejs/interface-core@0.5.5)':
+  '@antelopejs/interface-event-store@0.1.0(@antelopejs/interface-core@0.5.5)':
     dependencies:
       '@antelopejs/interface-core': 0.5.5
 
@@ -3737,7 +3730,7 @@ snapshots:
       - supports-color
     optional: true
 
-  '@antelopejs/mongodb@file:vendor/antelopejs-mongodb-1.9.3.tgz(socks@2.8.11)':
+  '@antelopejs/mongodb@1.9.4(socks@2.8.11)':
     dependencies:
       '@antelopejs/interface-core': 0.5.5
       '@antelopejs/interface-database': 0.4.6(@antelopejs/interface-core@0.5.5)
@@ -3759,7 +3752,7 @@ snapshots:
       - snappy
       - socks
 
-  '@antelopejs/postgres@file:vendor/antelopejs-postgres-0.4.12.tgz':
+  '@antelopejs/postgres@0.4.13':
     dependencies:
       '@antelopejs/interface-core': 0.5.5
       '@antelopejs/interface-database': 0.4.6(@antelopejs/interface-core@0.5.5)

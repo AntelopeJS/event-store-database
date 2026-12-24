@@ -253,11 +253,11 @@ The purge finds the workspaces of a stream among the instances of its schema. An
 
 <!-- antelopejs-docs-compat:start -->
 
-| Package                             | Supported | Tested with                                              |
-| ----------------------------------- | --------- | -------------------------------------------------------- |
-| `@antelopejs/interface-core`        | `~0.5.1`  | `0.5.5`                                                  |
-| `@antelopejs/interface-database`    | `~0.4.6`  | `0.4.6`                                                  |
-| `@antelopejs/interface-event-store` | `~0.1.0`  | `file:vendor/antelopejs-interface-event-store-0.1.0.tgz` |
+| Package                             | Supported | Tested with |
+| ----------------------------------- | --------- | ----------- |
+| `@antelopejs/interface-core`        | `~0.5.1`  | `0.5.5`     |
+| `@antelopejs/interface-database`    | `~0.4.6`  | `0.4.6`     |
+| `@antelopejs/interface-event-store` | `~0.1.0`  | `0.1.0`     |
 
 <!-- antelopejs-docs-compat:end -->
 
