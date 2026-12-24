@@ -177,6 +177,8 @@ On 2 million events in 30 days, with 25 figures, the first read takes 1.7 s on P
 
 Every read counts the events of the current hour again. With 112,000 events in that hour and 26 figures, a read takes about 170 ms on PostgreSQL and 0.7 s on MongoDB.
 
+**Declare first the group that reads filter on with `eq`.** Such a read loads only the rows of its value.
+
 **On MongoDB, use `@antelopejs/mongodb` 1.9.4 or later for a rollup with many conditional counts.** With an older version, the same read takes 1.3 to 1.6 s. A rollup that only adds up fields is about as fast with both.
 
 **Reads of the same days of a rollup share one count when one instance gets them together.** A read that arrives while a count runs waits for its end, ten seconds at most, then shares the next count with the others that wait. So a read never misses an event stored before it. With 158,000 new events, 11 reads together take 2.5 s on PostgreSQL and 2.0 s on MongoDB, about as long as one.

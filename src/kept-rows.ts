@@ -7,9 +7,10 @@ import type {
 } from "@antelopejs/interface-event-store";
 
 import { type KeptRow, NotesIn } from "./bookkeeping";
-import type { PlainValue } from "./event-values";
+import { PlainOf, type PlainValue } from "./event-values";
 import { InsertMissing, RefuseTaken } from "./insert-missing";
 import {
+  type OneGroup,
   type RollupRow,
   type RollupRows,
   type Rollup,
@@ -68,9 +69,15 @@ export class KeptRows {
   }
 
   /** The rows of a range. Those that share a bucket and groups come apart. */
-  async rowsIn(range: TimeRange): Promise<RollupRow[]> {
+  async rowsIn(range: TimeRange, only?: OneGroup): Promise<RollupRow[]> {
     if (range.from >= range.to) return [];
-    const rows = await this.in(range).run();
+    const kept = this.in(range);
+    const asked = only
+      ? kept.filter((row) =>
+          row.key("groups").key(only.name).eq(PlainOf(only.value)),
+        )
+      : kept;
+    const rows = await asked.run();
     return rows.map((row) => this.rollup.unnamed(row));
   }
 

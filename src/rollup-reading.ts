@@ -1,4 +1,12 @@
-import { type CountedSpan, type Notes, NotesIn } from "./bookkeeping";
+import type { Selection } from "@antelopejs/interface-database";
+
+import {
+  type CountedSpan,
+  type Notes,
+  NotesIn,
+  type SpanPart,
+  type StoredRows,
+} from "./bookkeeping";
 import {
   type EventChanges,
   PartitionKey,
@@ -11,11 +19,19 @@ import {
   type FirstEvent,
   FirstEventIn,
 } from "./event-source";
-import { GroupedRows } from "./grouped-rows";
+import { GroupedRows, IsAlikeInQueries } from "./grouped-rows";
 import { ChunksOf, KeptRows } from "./kept-rows";
+import { PlainOf, type PlainValue } from "./event-values";
 import { ParsedSpans } from "./parsed-spans";
-import { type Rollup, type RollupRow, RowKey } from "./rollup-rows";
+import {
+  type OneGroup,
+  type Rollup,
+  type RollupRow,
+  RowKey,
+  RowsFrom,
+} from "./rollup-rows";
 import { SharedRuns } from "./shared-runs";
+import { CutInParts, GroupKey, PartsWith } from "./span-parts";
 import {
   DAY,
   HOUR,
@@ -29,6 +45,13 @@ import {
 type RowsByStart = Map<number, RollupRow[]>;
 type SpanKind = Pick<CountedSpan, "origin" | "lengthMs">;
 
+/** Stored rows that are not read back from their JSON yet. */
+interface FoundRows {
+  start: Date;
+  basis: string;
+  read: () => readonly RollupRow[] | undefined;
+}
+
 const EVENTS_BY_DAY: SpanKind = { origin: "events", lengthMs: DAY };
 const EVENTS_BY_HOUR: SpanKind = { origin: "events", lengthMs: HOUR };
 const KEPT_ROWS_BY_DAY: SpanKind = { origin: "kept_rows", lengthMs: DAY };
@@ -36,6 +59,14 @@ const KEPT_ROWS_BY_DAY: SpanKind = { origin: "kept_rows", lengthMs: DAY };
 const LONGEST_STORED_MS = 3660 * DAY;
 const LONGEST_ROWS = 4_000_000;
 const SPANS_PER_INSERT = 10;
+const PARTS_PER_INSERT = 100;
+const NO_ROWS = "[]";
+
+interface AskedRows {
+  rollup: Rollup;
+  /** The value of the first group they have, when the read is about one. */
+  only: OneGroup | undefined;
+}
 
 /** What the reads of an instance share. */
 export class SharedReading {
@@ -45,6 +76,8 @@ export class SharedReading {
 
 /** One read of a rollup. It counts only the events that no read before it counted. */
 export class RollupReading {
+  private readonly rollup;
+  private readonly only;
   private readonly spans;
   private readonly kept;
 
@@ -52,9 +85,11 @@ export class RollupReading {
     notes: Notes,
     private readonly changes: EventChanges,
     private readonly source: EventSource,
-    private readonly rollup: Rollup,
+    { rollup, only }: AskedRows,
     private readonly shared: SharedReading,
   ) {
+    this.rollup = rollup;
+    this.only = only;
     this.spans = notes.table("counted_spans");
     this.kept = new KeptRows(
       notes.table("kept_rows"),
@@ -64,9 +99,11 @@ export class RollupReading {
   }
 
   /**
-   * The rows of whole days. An event goes only once its row is kept, so the kept
-   * rows are read last. Each takes the place of what the events give for its
-   * bucket and groups.
+   * The rows of whole days. A read about one value of the first group takes only
+   * the rows of that value out of the database, except on a day or an hour that it
+   * counts for good, for every value. An event goes only once its row is kept, so
+   * the kept rows are read last. Each takes the place of what the events give for
+   * its bucket and groups.
    */
   async rows(wanted: TimeRange): Promise<RollupRow[]> {
     const counted = await this.countedRows(wanted);
@@ -114,20 +151,30 @@ export class RollupReading {
 
   /**
    * The rows of what is not over yet, which no span keeps. Reads of any range
-   * that start together count it once.
+   * that start together and take the same groups count it once.
    */
   private countRunningHour(
     range: TimeRange,
     first: FirstEvent,
   ): Promise<readonly RollupRow[]> {
+    const { definition, partition } = this.source;
+    const asked = this.only && {
+      field: this.only.path,
+      op: "eq" as const,
+      value: this.only.value,
+    };
+    const filter = asked && IsAlikeInQueries(definition, asked) ? [asked] : [];
     const key = PartitionKey(
-      this.source.partition,
+      partition,
       this.rollup.name,
       this.rollup.signature,
       range.from,
       range.to,
+      ...filter.map(({ value }) => GroupKey(PlainOf(value))),
     );
-    return this.shared.runningHours.run(key, () => this.count(range, first));
+    return this.shared.runningHours.run(key, () =>
+      this.count(range, first, { ...this.source, filter }),
+    );
   }
 
   private async keptRows(wanted: TimeRange): Promise<RollupRow[]> {
@@ -145,22 +192,29 @@ export class RollupReading {
       StartsIn(ended, DAY),
     );
     return [
-      ...(await this.kept.rowsIn({ from, to: Math.min(to, oldest) })),
+      ...(await this.kept.rowsIn(
+        { from, to: Math.min(to, oldest) },
+        this.only,
+      )),
       ...(await this.storedOrRead(KEPT_ROWS_BY_DAY, ended, stateOf, (days) =>
         this.readDays(days, (range) => this.kept.rowsIn(range)),
       )),
-      ...(await this.kept.rowsIn({ from: Math.max(from, today), to })),
+      ...(await this.kept.rowsIn(
+        { from: Math.max(from, today), to },
+        this.only,
+      )),
     ];
   }
 
   private async count(
     range: TimeRange,
     first: FirstEvent,
+    source = this.source,
   ): Promise<RollupRow[]> {
-    const grouped = await GroupedRows(this.source, range, this.rollup, first);
+    const grouped = await GroupedRows(source, range, this.rollup, first);
     if (grouped) return [...grouped];
     const rows = this.rollup.gathered();
-    await EachEventIn(this.source, range, this.rollup.columns, (event) => {
+    await EachEventIn(source, range, this.rollup.columns, (event) => {
       rows.add(this.rollup.rowOf(event));
     });
     return [...rows];
@@ -198,24 +252,11 @@ export class RollupReading {
   ): Promise<RollupRow[]> {
     const starts = StartsIn(range, kind.lengthMs);
     if (starts.length === 0) return [];
-    const found = await NotesIn(
-      this.spans,
-      this.source.partition,
-      range,
-      this.rollup.name,
-    )
-      .filter((span) =>
-        span
-          .key("lengthMs")
-          .eq(kind.lengthMs)
-          .and(span.key("origin").eq(kind.origin)),
-      )
-      .run();
-    const known = new Map(found.map((span) => [span.start.getTime(), span]));
+    const known = await this.knownRows(kind, range, stateOf);
     const rows: (readonly RollupRow[])[] = [];
     const missing: number[] = [];
     for (const start of starts) {
-      const stored = this.rowsOf(known.get(start), stateOf);
+      const stored = known.get(start);
       if (stored) rows.push(stored);
       else missing.push(start);
     }
@@ -227,13 +268,73 @@ export class RollupReading {
     return rows.flat();
   }
 
-  private rowsOf(
-    span: CountedSpan | undefined,
+  /** The stored rows that still hold, by the start of their span. */
+  private async knownRows(
+    kind: SpanKind,
+    range: TimeRange,
     stateOf: StateOfDay,
-  ): readonly RollupRow[] | undefined {
-    if (!span || span.signature !== this.rollup.signature) return undefined;
-    const { basis } = stateOf(StartOf(span.start.getTime(), DAY));
-    return span.basis === basis ? this.shared.parsed.rowsOf(span) : undefined;
+  ): Promise<ReadonlyMap<number, readonly RollupRow[]>> {
+    const stored = NotesIn(
+      this.spans,
+      this.source.partition,
+      range,
+      this.rollup.name,
+    ).filter((span) =>
+      span
+        .key("origin")
+        .eq(kind.origin)
+        .and(span.key("signature").eq(this.rollup.signature)),
+    );
+    const found = this.only
+      ? await this.partsOfValue(stored, kind, PlainOf(this.only.value))
+      : (
+          await stored
+            .filter((span) => span.key("lengthMs").eq(kind.lengthMs))
+            .run()
+        ).map((span) => ({
+          ...span,
+          read: () => this.shared.parsed.rowsOf(span),
+        }));
+    const known = new Map<number, readonly RollupRow[]>();
+    for (const { start, basis, read } of found) {
+      if (basis !== stateOf(StartOf(start.getTime(), DAY)).basis) continue;
+      const rows = read();
+      if (rows) known.set(start.getTime(), rows);
+    }
+    return known;
+  }
+
+  /** Reads of each part that can hold a value only the rows of that value. */
+  private async partsOfValue(
+    stored: Selection<StoredRows>,
+    { lengthMs }: SpanKind,
+    value: PlainValue,
+  ): Promise<FoundRows[]> {
+    const key = GroupKey(value);
+    const names = PartsWith(key);
+    const parts = await stored
+      .filter((part) => part.key("partOfMs").eq(lengthMs))
+      .filter((part) =>
+        names
+          .map((name) => part.key("part").eq(name))
+          .reduce((met, isNamed) => met.or(isNamed)),
+      )
+      .map((part) => ({
+        start: part.key("start"),
+        basis: part.key("basis"),
+        rows: part
+          .key("rowsByGroup")
+          .cast<Record<string, string>[]>()
+          .index(0)
+          .key(key)
+          .default(NO_ROWS),
+      }))
+      .run();
+    return parts.map(({ start, basis, rows }) => ({
+      start,
+      basis,
+      read: () => RowsFrom(rows),
+    }));
   }
 
   private async store(
@@ -247,13 +348,7 @@ export class RollupReading {
       const text = JSON.stringify(rows);
       if (!isSettled || text.length > LONGEST_ROWS) return [];
       return {
-        _id: PartitionKey(
-          partition,
-          this.rollup.name,
-          kind.origin,
-          kind.lengthMs,
-          start,
-        ),
+        _id: this.idOf(kind, start),
         stream: partition.stream,
         tenant: partition.tenantId ?? "",
         rollup: this.rollup.name,
@@ -267,8 +362,43 @@ export class RollupReading {
     if (spans.length === 0) return;
     for (const chunk of ChunksOf(spans, SPANS_PER_INSERT)) {
       await this.spans.insert(chunk, { conflict: "replace" }).run();
+      const parts = chunk.flatMap((span) =>
+        this.partsOf(span, read.get(span.start.getTime()) ?? []),
+      );
+      for (const some of ChunksOf(parts, PARTS_PER_INSERT)) {
+        await this.spans.insert(some, { conflict: "replace" }).run();
+      }
     }
     await this.deleteReplaced(kind, [...read.keys()]);
+  }
+
+  private idOf(
+    { origin, lengthMs }: SpanKind,
+    start: number,
+    ...part: string[]
+  ): string {
+    return PartitionKey(
+      this.source.partition,
+      this.rollup.name,
+      origin,
+      lengthMs,
+      start,
+      ...part,
+    );
+  }
+
+  private partsOf(
+    { rows: text, lengthMs, ...span }: CountedSpan,
+    rows: readonly RollupRow[],
+  ): SpanPart[] {
+    if (Object.keys(this.rollup.schema.groups).length === 0) return [];
+    const kind = { origin: span.origin, lengthMs };
+    return CutInParts(rows, text.length).map((cut) => ({
+      ...span,
+      _id: this.idOf(kind, span.start.getTime(), cut.part),
+      partOfMs: lengthMs,
+      ...cut,
+    }));
   }
 
   private async deleteReplaced(
@@ -287,7 +417,9 @@ export class RollupReading {
       partition,
       range,
       this.rollup.name,
-    ).filter((span) => span.key("lengthMs").eq(HOUR));
+    ).filter((span) =>
+      span.key("lengthMs").eq(HOUR).or(span.key("partOfMs").eq(HOUR)),
+    );
     await hoursOfEndedDays.delete().run();
   }
 }

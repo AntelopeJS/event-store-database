@@ -28,6 +28,7 @@ import { ChangeInParts, type CheckTurn, KeptRows } from "./kept-rows";
 import { RollupReading, SharedReading } from "./rollup-reading";
 import { Rollup, type RollupRow } from "./rollup-rows";
 import { SharedRuns } from "./shared-runs";
+import { GroupKey } from "./span-parts";
 import {
   DAY,
   DaysOf,
@@ -88,17 +89,23 @@ export class Rollups {
     const rollup = rollupOf(source, selection.rollup);
     const notes = await this.open();
     const days = DaysOf(selection);
+    const only = rollup.oneGroupOf(selection.filter);
     const key = PartitionKey(
       source.partition,
       rollup.name,
       rollup.signature,
       days.from,
       days.to,
+      ...(only ? [GroupKey(PlainOf(only.value))] : []),
     );
     const rows = await this.readings.run(key, () =>
-      new RollupReading(notes, this.changes, source, rollup, this.shared).rows(
-        days,
-      ),
+      new RollupReading(
+        notes,
+        this.changes,
+        source,
+        { rollup, only },
+        this.shared,
+      ).rows(days),
     );
     return rollup.answer(rows.filter(rollup.selector(selection)), request);
   }

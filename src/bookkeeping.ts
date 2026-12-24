@@ -34,21 +34,44 @@ export interface KeptRow extends NoteOfRollup, NamedRow {}
 /** What gives the rows of a rollup. Each changes without the other. */
 export type RowOrigin = "events" | "kept_rows";
 
+/** What tells whether stored rows of a span still hold. */
+interface RowsOfSpan extends NoteOfRollup {
+  origin: RowOrigin;
+  /** The declaration of the rollup the rows were read for. */
+  signature: string;
+  /** The changes the rows were read after. They hold only while there is no other. */
+  basis: string;
+}
+
 /**
  * Rows of a rollup, stored to be read again at once: what the events of a day or
  * of an hour give, or a copy of the kept rows of a day. Losing a span costs a
  * count of its events, or a read of its kept rows.
  */
-export interface CountedSpan extends NoteOfRollup {
-  origin: RowOrigin;
+export interface CountedSpan extends RowsOfSpan {
   /** The length of an hour or of a day. */
   lengthMs: number;
-  /** The declaration of the rollup the rows were read for. */
-  signature: string;
-  /** The changes the rows were read after. They hold only while there is no other. */
-  basis: string;
   /** The rows, as JSON. */
   rows: string;
+}
+
+/**
+ * Some rows of a span apart, for the reads about one value of the first group. It
+ * is stored beside the span and holds on its own. What deletes the spans of a
+ * partition deletes it too, on an instance that knows no parts as well. Such an
+ * instance never reads one, because it has no `lengthMs`.
+ */
+export interface SpanPart extends RowsOfSpan {
+  /** The length of the span. */
+  partOfMs: number;
+  /** Which part it is, and of how many. */
+  part: string;
+  /**
+   * The rows of each value, as JSON, by the JSON of the value. A list of one:
+   * PostgreSQL stores a list as it is, but takes an object apart and refuses one
+   * of more than 50 keys.
+   */
+  rowsByGroup: Record<string, string>[];
 }
 
 /**
@@ -74,9 +97,12 @@ interface BookkeepingTables {
   streams: StoredStream;
   purges: Turn;
   kept_rows: KeptRow;
-  counted_spans: CountedSpan;
+  counted_spans: StoredRows;
   event_changes: EventChange;
 }
+
+/** A row of `counted_spans`: a span or a part of one. */
+export type StoredRows = CountedSpan & Partial<SpanPart>;
 
 /** The tables where the module keeps its own notes. */
 export type Notes = SchemaInstance<BookkeepingTables>;
@@ -114,6 +140,9 @@ export function Bookkeeping(): () => Promise<Notes> {
         signature: "string",
         basis: "string",
         rows: "string",
+        partOfMs: "number",
+        part: "string",
+        rowsByGroup: "any",
       },
       indexes: {
         rollup_start: { fields: ["stream", "tenant", "rollup", "start"] },
