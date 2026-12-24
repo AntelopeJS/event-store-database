@@ -12,7 +12,7 @@
 
 </div>
 
-Modules write audit trails, request logs and tracking events through the [event store interface](https://github.com/AntelopeJS/interface-event-store). This module stores them through `@antelopejs/interface-database`, in the database the project already runs. A table written before the event store stays where it is, and no row moves.
+Modules write audit trails, request logs and tracking events through the [event store interface](https://github.com/AntelopeJS/interface-event-store). This module stores them through `@antelopejs/interface-database`.
 
 ## Interfaces
 
@@ -50,7 +50,7 @@ The module works without configuration.
 
 ## Load a second event store
 
-A project with one event store writes nothing. A project that also loads another provider, such as `clickhouse`, chooses the default one in its own configuration. The highest `exportPriority` wins, and a provider without one has priority 0:
+A project that also loads another event store, such as `clickhouse`, chooses the default one in its own configuration. The highest `exportPriority` wins, and a provider without one has priority 0:
 
 ```ts [antelope.config.ts]
 import { defineConfig } from "@antelopejs/interface-core/config";
@@ -70,7 +70,7 @@ export default defineConfig({
 });
 ```
 
-With `-1`, every other event store the project loads takes over, whatever its name. **A module cannot set its own priority, so this one cannot make itself the last choice.** Without the line, two providers tie at 0 and the first name in alphabetical order wins.
+With `-1`, every other event store the project loads takes over, whatever its name. **A module cannot set its own priority.** Without the line, two providers tie at 0 and the first name in alphabetical order wins.
 
 Changing the default provider moves no event. [Copy them](https://interfaces.antelopejs.com/docs/event-store) with `CopyEventStreams` first.
 
@@ -93,7 +93,7 @@ An `append` that gives an `_id` which another workspace holds stores every other
 
 `CopyEventStreams` keeps the `_id` of each event, so a copy to MongoDB can meet the same refusal:
 
-- The copy of that stream stops there. The other events of the page are stored. The later pages of the workspace and the workspaces after it are not copied.
+- The other events of the page are stored, then the copy of that stream stops.
 - The other streams are copied, then the call rejects with an `AggregateError` that holds the refusal.
 - A second run stops at the same event. Purge it from the source, and append it again under another `_id`.
 
@@ -125,7 +125,7 @@ When the database refuses the table of a stream, the start logs the error and go
 
 **PostgreSQL refuses an insert when an indexed text still takes more than about 2,700 bytes once compressed.** The `append` call rejects, and the events of that insert are not stored. MongoDB has no such limit.
 
-Mark a field that holds free text, such as an error message, with `@Filterable({ index: false })`. Reads still filter and sort on it, without the help of an index.
+Mark a field that holds free text, such as an error message, with `@Filterable({ index: false })`. Reads still filter and sort on it, without an index.
 
 A stream that gains the mark keeps its events:
 
@@ -157,7 +157,7 @@ On MongoDB, a page sorted by a field without an index reads every event that mat
 
 ## Rollups
 
-A stream can declare [rollups](https://interfaces.antelopejs.com/docs/event-store): figures for each hour or day, which stay when the events go. On a stream without a rollup, only a `purge`, a `rewrite` and the nightly purge cost more. They read the declarations stored for the stream, one row by its id: the first two twice, the nightly purge once per workspace.
+A stream can declare [rollups](https://interfaces.antelopejs.com/docs/event-store): figures for each hour or day, which stay when the events go.
 
 ### What a read costs
 
@@ -189,9 +189,9 @@ Three changes make a read count stored days again:
 - A `purge` runs, or a `rewrite` of a field that a rollup of the stream groups on, filters on or computes from. The next read counts every day of that workspace again.
 - You add a figure to the rollup. The next read counts every day again.
 
-A `restore`, and a `rewrite` of any other field, leave the counts of the stored days as they are. So erasing a member from a field that no rollup reads slows no read down.
+A `restore`, and a `rewrite` of any other field, leave the counts of the stored days as they are.
 
-A read loads one row for each group and each hour or day of its range, so group on values that repeat. Once they are stored, 18,250 rows, which are 365 days of 50 routes, take 69 ms on PostgreSQL and 88 ms on MongoDB. A day whose rows take more than 4 MB as JSON, about 20,000 groups with 26 figures, is not stored, and every read counts it.
+A read loads one row for each group and each hour or day of its range, so group on values that repeat. Once stored, 18,250 rows (365 days of 50 routes) take 69 ms on PostgreSQL and 88 ms on MongoDB. A day whose rows take more than 4 MB as JSON, about 20,000 groups with 26 figures, is not stored, and every read counts it.
 
 ### What the database counts
 
@@ -212,7 +212,7 @@ In a rolling deploy, instances of the previous version go on running after a new
 
 The nightly purge of a previous instance leaves the events of that stream alone, because it would delete them without keeping the new figures. **Events can then stay past their retention**, until a night when an instance of the new version runs the purge.
 
-One case leaves a stored count too low. An instance of the previous version, which knew no rollup of the stream, appends an event more than five minutes after its hour ended, and the new rollup has already counted that hour or that day. To repair the count, call `purge({ to: new Date(0) })` on the stream from an instance of the new version. It matches no event, and the next read counts every day of that workspace again.
+One case leaves a stored count too low. An instance of the previous version, which knew no rollup of the stream, appends an event more than five minutes after its hour ended, and the new rollup has already counted that hour or that day. To repair the count, call `purge({ to: new Date(0) })` on the stream from an instance of the new version. It deletes no event, and the next read counts again.
 
 ### What an append costs
 
@@ -220,7 +220,7 @@ An append of events of the current hour runs the same queries as without a rollu
 
 ### What retention costs
 
-The nightly purge counts the events of a day before it deletes them. Here is a purge of 130,000 events in 19 days, about 6,800 a day:
+Here is a nightly purge of 130,000 events in 19 days, about 6,800 a day:
 
 | Stream           | PostgreSQL | MongoDB |
 | ---------------- | ---------- | ------- |
@@ -240,13 +240,13 @@ The purge also reads the kept rows of a stream to find its workspaces, which tak
 
 Name the stream after the table, and give the schema that holds it in `storedIn`. Declare each field under the name and the type of its column. The schema can hold tables of other modules: their tables, columns, indexes and rows stay as they are, whichever module starts first.
 
-Taking a table over changes its indexes, because `@antelopejs/postgres` drops the ones it built that no definition names any more:
+Taking a table over moves no row. It changes the indexes, because `@antelopejs/postgres` drops the ones it built that no definition names any more:
 
 - A single-field index, such as `method`, becomes `method_at`, which still serves a lookup on `method`.
 - **A field that is not `@Filterable()` loses its index.**
 - A compound index stays as it is when `indexes` lists its fields in the same order. Otherwise it is dropped.
 
-`@antelopejs/mongodb` drops an old index only when an index of the stream replaces it. The old index then has the same name, or it is unique and has the same fields. The indexes that version 1.9.2 or earlier built for `actorId_at` or `table_recordId` are replaced this way. The table keeps every other old index beside the new ones, such as `method` beside `method_at`.
+`@antelopejs/mongodb` drops an old index only when an index of the stream replaces it. The old index then has the same name, or it is unique and has the same fields. The indexes that version 1.9.2 or earlier built for `actorId_at` or `table_recordId` are replaced this way. Every other old index stays, such as `method` beside `method_at`.
 
 While another module still declares the table, that declaration wins. This module then reads and writes the table and changes none of its columns or indexes.
 
