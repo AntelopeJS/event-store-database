@@ -51,8 +51,8 @@ export const postgres: TestDatabase = {
     await WaitForAllIndexes();
     await destroy();
   },
-  async listingOf(url, schema) {
-    await WaitForAllIndexes();
+  indexesBuilt: WaitForAllIndexes,
+  async listingNow(url, schema) {
     const rows = await query<{ line: string }>(
       url,
       `
@@ -61,9 +61,10 @@ FROM pg_attribute a
 JOIN pg_class c ON c.oid = a.attrelid
 WHERE c.relnamespace = '"${schema}"'::regnamespace AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped
 UNION ALL
-SELECT format('index %s, file %s', pg_get_indexdef(oid), relfilenode)
-FROM pg_class
-WHERE relnamespace = '"${schema}"'::regnamespace AND relkind = 'i'
+SELECT format('index %s, file %s', pg_get_indexdef(c.oid), c.relfilenode)
+FROM pg_class c
+JOIN pg_index i ON i.indexrelid = c.oid
+WHERE c.relnamespace = '"${schema}"'::regnamespace AND i.indisvalid
 ORDER BY line`,
     );
     return rows.map(({ line }) => line);

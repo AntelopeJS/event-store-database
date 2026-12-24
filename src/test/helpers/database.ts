@@ -10,7 +10,9 @@ const DMS = path.dirname(require.resolve("@antelopejs/dms/package.json"));
 
 export async function listingOf(schema: string): Promise<string[]> {
   const { EVENT_STORE_TEST_URL: url = "" } = process.env;
-  return (await testDatabase()).listingOf(url, schema);
+  const database = await testDatabase();
+  await database.indexesBuilt();
+  return database.listingNow(url, schema);
 }
 
 export async function goneSince(

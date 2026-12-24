@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { setTimeout as sleep } from "node:timers/promises";
 import { Logging } from "@antelopejs/interface-core/logging";
 import { Schema } from "@antelopejs/interface-database";
 import type {
@@ -19,6 +20,8 @@ type EventSchema = Schema<Record<string, EventRow>>;
 type SourceWork<Result> = (source: EventSource) => Promise<Result>;
 
 const EVENTS_SCHEMA = "event-store";
+const LONGEST_START_S = 90;
+const MS_PER_S = 1000;
 
 function schemaIdOf({ storedIn }: EventStreamDefinition): string {
   return storedIn?.schema ?? EVENTS_SCHEMA;
@@ -48,6 +51,25 @@ function checkColumns(
 async function whenAccepted(schema: EventSchema): Promise<EventSchema> {
   await schema.listInstances().run();
   return schema;
+}
+
+async function whenIndexed(
+  schema: EventSchema,
+  deadline: Promise<void>,
+): Promise<void> {
+  try {
+    await Promise.race([
+      schema.waitForIndexes().run(),
+      deadline.then(() => {
+        throw new Error(`no answer ${LONGEST_START_S} s into the start`);
+      }),
+    ]);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    Logging.Warn(
+      `The start goes on, but the indexes of schema ${schema.id} may not be ready: ${reason}`,
+    );
+  }
 }
 
 function isCurrent(schema: EventSchema): boolean {
@@ -89,17 +111,33 @@ export class EventSchemas {
 
   /**
    * Defines the table of every declared stream, so that no call on a stream has
-   * to build it. A stream that fails is logged, and the next call on it answers
-   * with the error or defines its table.
+   * to build it, and answers the schemas that hold them. A stream that fails is
+   * logged, and the next call on it answers with the error or defines its table.
    */
-  async defineDeclared(): Promise<void> {
-    await Promise.all(
+  async defineDeclared(): Promise<EventSchema[]> {
+    const defined = await Promise.all(
       this.streams.definitions().map(({ name }) =>
-        this.listInstances(name).catch((error: unknown) => {
+        this.withSchema(name, whenAccepted).catch((error: unknown) => {
           Logging.Error(`Event stream ${name} is not ready:`, error);
         }),
       ),
     );
+    const schemas = defined.filter((schema) => schema !== undefined);
+    return [...new Map(schemas.map((each) => [each.id, each])).values()];
+  }
+
+  /**
+   * Defines the table of every declared stream, then waits for their indexes,
+   * which a database module can build in the background. When it cannot tell, or
+   * when the start nears the 120 s after which AntelopeJS stops a project, the
+   * reason is logged and the wait ends.
+   */
+  async defineIndexed(): Promise<void> {
+    const deadline = sleep(LONGEST_START_S * MS_PER_S, undefined, {
+      ref: false,
+    });
+    const schemas = await this.defineDeclared();
+    await Promise.all(schemas.map((schema) => whenIndexed(schema, deadline)));
   }
 
   /** Runs `work` on the table that holds a partition, once its workspace is listed. */

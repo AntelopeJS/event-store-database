@@ -11,7 +11,7 @@ import { testDatabase } from "./test-database";
 
 /** What a project sees that upgrades with events of the previous release. */
 export interface StartedInstance {
-  /** The columns and the indexes of the schema once `start` resolves. */
+  /** The columns and the usable indexes of the schema when `start` resolves. */
   onceStarted: string[];
   /** The same ones after the first append to the declared stream. */
   onceAppended: string[];
@@ -42,7 +42,7 @@ async function startInstance(url: string): Promise<StartedInstance> {
   const events = GetEventStream(auditStream(stream, schema), WORKSPACE);
   construct();
   await start();
-  const onceStarted = await listingOf(schema);
+  const onceStarted = await database.listingNow(url, schema);
   await events.append([{ ...EVENT, _id: "0003" }]);
   const onceAppended = await listingOf(schema);
 

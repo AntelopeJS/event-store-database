@@ -110,12 +110,14 @@ A table has these indexes, for a time field named `at`:
 
 When reads filter on a group and want the newest events first, end the group with the time field, as in `["table", "recordId", "at"]`. PostgreSQL then reads the page from the index in order.
 
-**The module defines the tables of the declared streams while the project starts.** The table of a stream declared later is defined at the first call on it. The database decides when the missing indexes are ready:
+**The module defines the tables of the declared streams while the project starts, and waits for their indexes.** Three missing indexes on 400,000 audit events add about 2 s to a start. The table of a stream declared later is defined at the first call on it.
 
-- `@antelopejs/mongodb` builds them before the start ends. Four indexes on 400,000 audit events take about 3 s.
-- `@antelopejs/postgres` builds them in the background, sometimes after the start, and no read or write waits. It skips a build while another one runs on the same schema, and builds those indexes at the next start of the project.
+AntelopeJS stops a project when a module takes more than 120 s to start. A longer build depends on the database:
 
-AntelopeJS stops a project when a module takes more than 120 s to start. MongoDB finishes a longer build anyway, and the next start finds the indexes.
+- `@antelopejs/postgres` builds the indexes in the background. After 90 s, the start goes on and the build continues.
+- `@antelopejs/mongodb` builds them as it defines the tables, so the start fails. MongoDB finishes the build anyway, and the next start finds the indexes.
+
+The start also goes on when a background build fails, or when the database module cannot tell, as `@antelopejs/postgres` before 0.4.14. **One line of the log gives the reason.**
 
 When the database refuses the table of a stream, the start logs the error and goes on.
 
@@ -263,7 +265,7 @@ The purge finds the workspaces of a stream among the instances of its schema. An
 | Package                             | Supported | Tested with |
 | ----------------------------------- | --------- | ----------- |
 | `@antelopejs/interface-core`        | `~0.5.1`  | `0.5.5`     |
-| `@antelopejs/interface-database`    | `~0.4.6`  | `0.4.6`     |
+| `@antelopejs/interface-database`    | `~0.4.7`  | `0.4.7`     |
 | `@antelopejs/interface-event-store` | `~0.1.0`  | `0.1.0`     |
 
 <!-- antelopejs-docs-compat:end -->
