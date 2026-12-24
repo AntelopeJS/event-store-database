@@ -167,7 +167,8 @@ describe("figures of a member that a rewrite erases", () => {
     await readOnceChangesAreOver(workspace);
   });
 
-  afterEach(() => {
+  afterEach(async function leaveNothingForTheCopySuites() {
+    await signInsOf(workspace).purge({ from: daysAgo(50) });
     mock.timers.reset();
   });
 

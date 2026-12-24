@@ -179,6 +179,7 @@ const withRefunds = (rows: readonly object[]) =>
   rows.map((row) => ({ ...row, refunds: 0 }));
 
 describe("a rollup that the database can group", () => {
+  const busyShop = randomUUID();
   let workspace: string;
 
   beforeEach(async () => {
@@ -237,6 +238,10 @@ describe("a rollup that the database can group", () => {
     mock.restoreAll();
   });
 
+  after(async function leaveNothingForTheCopySuites() {
+    await GetEventStream(Order, busyShop).purge({ from: THIS_HOUR });
+  });
+
   it("takes no event of a past range out of the database, and gives the figures counted one by one", async () => {
     const reads = mock.method(Query.prototype, "cursor").mock;
     const past = { to: TODAY };
@@ -268,10 +273,9 @@ describe("a rollup that the database can group", () => {
   });
 
   it("takes no event of a busy hour out of the database, and gives the figures counted one by one", async () => {
-    const shop = randomUUID();
-    const orders = GetEventStream(Order, shop);
-    const grouped = GetEventRollup(Grouped, shop);
-    const oneByOne = GetEventRollup(OneByOne, shop);
+    const orders = GetEventStream(Order, busyShop);
+    const grouped = GetEventRollup(Grouped, busyShop);
+    const oneByOne = GetEventRollup(OneByOne, busyShop);
     await orders.append(busyHour());
     await grouped.read();
     const reads = mock.method(Query.prototype, "cursor").mock;
