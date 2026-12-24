@@ -12,7 +12,7 @@ export type RowProxy = ValueProxy<EventRow>;
 type FieldValue = ValueProxy<EventScalar | null>;
 type Ordered = string | number | Date;
 
-interface JsonObject {
+export interface JsonObject {
   [key: string]: JsonObject;
 }
 
@@ -21,6 +21,12 @@ export const EARLIEST = new Date("0001-01-01T00:00:00.000Z");
 
 const REGEX_SYNTAX = /[\\^$.*+?()[\]{}|]/g;
 const EVERY_TEXT = "";
+const LIST_INDEX = /\.\d+(?:\.|$)/;
+
+/** Whether a path may read an element of a list, which databases do each in their way. */
+export function MayReadList(path: string): boolean {
+  return LIST_INDEX.test(path);
+}
 
 /** The value of a field of a row, or at a path into a `json` field. */
 export function ValueAt(row: RowProxy, path: string): FieldValue {

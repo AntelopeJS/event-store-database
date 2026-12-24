@@ -7,10 +7,12 @@ import type {
 
 import type { EventRow } from "./event-table";
 
-type Path = readonly string[];
+/** The keys that lead to a value. */
+export type Path = readonly string[];
 type JsonContainer = Extract<JsonValue, object>;
 
-function byFirstKey(paths: Iterable<Path>): Map<string, Path[]> {
+/** The rest of each path, by its first key. */
+export function ByFirstKey(paths: Iterable<Path>): Map<string, Path[]> {
   const nested = new Map<string, Path[]>();
   for (const [key, ...rest] of paths) {
     nested.set(key, [...(nested.get(key) ?? []), rest]);
@@ -33,7 +35,7 @@ function pick(
   if (paths.some((path) => path.length === 0)) return value ?? undefined;
   if (!IsContainer(value)) return undefined;
   const values = new Map(Object.entries(value));
-  const picked = [...byFirstKey(paths)].flatMap(([key, rest]) => {
+  const picked = [...ByFirstKey(paths)].flatMap(([key, rest]) => {
     const found = pick(values.get(key), rest);
     return found === undefined ? [] : [[key, found] as const];
   });
@@ -51,7 +53,7 @@ export function StoredEventOf(
 ): StoredEvent {
   const event: StoredEvent = { _id: row._id };
   const wanted = [timeField, ...paths].map((path) => path.split("."));
-  for (const [field, nested] of byFirstKey(wanted)) {
+  for (const [field, nested] of ByFirstKey(wanted)) {
     const value = row[field];
     const picked = value instanceof Date ? value : pick(value, nested);
     if (picked !== undefined) event[field] = picked;
