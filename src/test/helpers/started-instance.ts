@@ -42,7 +42,7 @@ async function startInstance(url: string): Promise<StartedInstance> {
   const events = GetEventStream(auditStream(stream, schema), WORKSPACE);
   construct();
   await start();
-  const onceStarted = await database.listingOf(url, schema);
+  const onceStarted = await database.listingNow(url, schema);
   await events.append([{ ...EVENT, _id: "0003" }]);
   const onceAppended = await listingOf(schema);
 

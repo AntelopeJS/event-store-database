@@ -127,8 +127,8 @@ export class EventSchemas {
   /**
    * Defines the table of every declared stream, then waits for their indexes,
    * which a database module can build in the background. When it cannot tell, or
-   * 90 s after the call, the reason is logged and the wait ends: AntelopeJS stops
-   * a project when a module takes more than 120 s to start.
+   * when the start nears the 120 s after which AntelopeJS stops a project, the
+   * reason is logged and the wait ends.
    */
   async defineIndexed(): Promise<void> {
     const deadline = sleep(LONGEST_START_S * MS_PER_S, undefined, {

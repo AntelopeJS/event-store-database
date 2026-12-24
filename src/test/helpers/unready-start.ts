@@ -11,9 +11,8 @@ import { testDatabase } from "./test-database";
 
 /** What a project sees that starts while its database cannot tell that the indexes are built. */
 export interface UnreadyStart {
-  /** The warnings and the errors logged before `start` resolves. */
+  /** The warnings and the errors. */
   logged: string[];
-  /** The events counted after the first append. */
   counted: number;
 }
 
@@ -27,7 +26,6 @@ const ANSWERS = {
   late: () => new Promise<never>(() => undefined),
 };
 
-/** How the database answers the wait for the indexes. */
 export type IndexAnswer = keyof typeof ANSWERS;
 
 async function startWith(answer: IndexAnswer): Promise<UnreadyStart> {

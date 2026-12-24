@@ -52,7 +52,7 @@ export const postgres: TestDatabase = {
     await destroy();
   },
   indexesBuilt: WaitForAllIndexes,
-  async listingOf(url, schema) {
+  async listingNow(url, schema) {
     const rows = await query<{ line: string }>(
       url,
       `
