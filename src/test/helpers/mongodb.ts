@@ -32,6 +32,7 @@ export const mongodb: TestDatabase = {
   configOf,
   connect: (url) => construct(configOf(url)),
   disconnect: destroy,
+  indexesBuilt: () => Promise.resolve(),
   async listingOf(url, schema) {
     const client = await MongoClient.connect(url);
     try {

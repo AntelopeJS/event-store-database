@@ -51,7 +51,7 @@
   },
   "dependencies": {
     "@antelopejs/interface-core": "~0.5.1",
-    "@antelopejs/interface-database": "~0.4.6",
+    "@antelopejs/interface-database": "~0.4.7",
     "@antelopejs/interface-event-store": "~0.1.0"
   },
   "devDependencies": {
@@ -59,8 +59,8 @@
     "@antelopejs/dms": "0.31.14",
     "@antelopejs/dms-api": "0.13.1",
     "@antelopejs/interface-database-decorators": "~0.6.0",
-    "@antelopejs/mongodb": "~1.9.4",
-    "@antelopejs/postgres": "~0.4.13",
+    "@antelopejs/mongodb": "~1.9.5",
+    "@antelopejs/postgres": "~0.4.14",
     "@antelopejs/tooling-configs": "~0.11.8",
     "@testcontainers/postgresql": "^12.0.4",
     "@types/mocha": "^10.0.10",

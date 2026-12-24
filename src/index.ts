@@ -31,13 +31,14 @@ export function construct(options?: Options): void {
 }
 
 /**
- * Starts the nightly purge, once the tables of the declared streams are ready.
- * The other modules start meanwhile and can declare a stream, or define a schema
- * without its event tables, so the tables are defined again once all started.
+ * Starts the nightly purge, once the tables of the declared streams are ready and
+ * the wait for their indexes is over. The other modules start meanwhile and can
+ * declare a stream, or define a schema without its event tables, so the tables
+ * are defined again once all started.
  */
 export async function start(): Promise<void> {
   Events.ModulesStarted.register(defineDeclared);
-  await defineDeclared();
+  await schemas?.defineIndexed();
   purge?.start();
 }
 

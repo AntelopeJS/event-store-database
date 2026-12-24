@@ -8,9 +8,12 @@ import { testDatabase } from "./test-database";
 
 const DMS = path.dirname(require.resolve("@antelopejs/dms/package.json"));
 
+/** What the server has in a schema, once index builds are over. */
 export async function listingOf(schema: string): Promise<string[]> {
   const { EVENT_STORE_TEST_URL: url = "" } = process.env;
-  return (await testDatabase()).listingOf(url, schema);
+  const database = await testDatabase();
+  await database.indexesBuilt();
+  return database.listingOf(url, schema);
 }
 
 export async function goneSince(

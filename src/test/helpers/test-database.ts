@@ -13,9 +13,11 @@ export interface TestDatabase {
   connect(url: string): Promise<void>;
   /** Detaches it, once its index builds are over. */
   disconnect(): Promise<void>;
+  /** Waits for the end of the index builds. */
+  indexesBuilt(): Promise<void>;
   /**
-   * The columns and the indexes the server has in a schema, once index builds are
-   * over. An index that is built again gets another file.
+   * The columns and the usable indexes the server has in a schema. An index that
+   * is built again gets another file.
    */
   listingOf(url: string, schema: string): Promise<string[]>;
 }
