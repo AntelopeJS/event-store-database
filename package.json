@@ -56,8 +56,8 @@
   },
   "devDependencies": {
     "@antelopejs/core": "~1.26.0",
-    "@antelopejs/dms": "0.31.14",
-    "@antelopejs/dms-api": "0.13.1",
+    "@antelopejs/dms": "~0.31.14",
+    "@antelopejs/dms-api": "~0.13.1",
     "@antelopejs/interface-database-decorators": "~0.6.0",
     "@antelopejs/mongodb": "~1.9.5",
     "@antelopejs/postgres": "~0.4.14",
