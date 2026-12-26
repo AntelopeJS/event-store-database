@@ -18,7 +18,8 @@ const MS_PER_DAY = 86_400_000;
 const NAME_NO_ID_CONTAINS = "Ada Lovelace";
 const OTHER_INSTANCE = path.resolve("dist/test/helpers/other-instance.js");
 
-const daysAgo = (days: number) => new Date(Date.now() - days * MS_PER_DAY);
+const STARTED_AT = Date.now();
+const daysAgo = (days: number) => new Date(STARTED_AT - days * MS_PER_DAY);
 const dayOf = (days: number) => daysAgo(days).toISOString().slice(0, 10);
 
 async function startWaitingInstance(
