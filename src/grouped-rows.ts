@@ -19,6 +19,7 @@ import {
   HoldsJson,
   IsNumberAt,
   IsText,
+  MayReadList,
   Meets,
   type RowProxy,
   ValueAt,
@@ -57,7 +58,6 @@ interface GroupedRow {
 const PARTS_AT_ONCE = 4;
 const EVENTS_PER_PART = 2000;
 const MOST_ROUNDS = 8;
-const LIST_INDEX = /\.\d+(?:\.|$)/;
 
 const HAS_TYPE: Record<ColumnType, (row: RowProxy, field: string) => Test> = {
   string: (row, field) => ValueAt(row, field).cast<string>().match(""),
@@ -79,7 +79,7 @@ export function IsAlikeInQueries(
   schema: EventStreamSchema,
   condition: FieldCondition,
 ): boolean {
-  if (LIST_INDEX.test(condition.field)) return false;
+  if (MayReadList(condition.field)) return false;
   switch (condition.op) {
     case "eq":
     case "ne":
@@ -112,7 +112,7 @@ function isGroupable(
   ];
   return (
     conditions.every((condition) => IsAlikeInQueries(schema, condition)) &&
-    !paths.some((path) => LIST_INDEX.test(path))
+    !paths.some(MayReadList)
   );
 }
 

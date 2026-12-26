@@ -1,4 +1,9 @@
-import type { Selection, Stream, Table } from "@antelopejs/interface-database";
+import type {
+  Selection,
+  Stream,
+  Table,
+  ValueProxy,
+} from "@antelopejs/interface-database";
 import type {
   EventCondition,
   EventNewestRequest,
@@ -7,16 +12,19 @@ import type {
   EventStreamSchema,
 } from "@antelopejs/interface-event-store";
 
-import { EARLIEST, Meets } from "./conditions";
+import { EARLIEST, type JsonObject, MayReadList, Meets } from "./conditions";
 import type { EventRow } from "./event-table";
+import { ByFirstKey, type Path } from "./stored-event";
 
 interface Slice {
   direction: EventPageRequest["sort"]["direction"];
   offset: number;
   limit: number;
-  /** Every column when absent. */
-  columns?: string[];
+  /** The paths to read. Every column when absent. */
+  paths?: string[];
 }
+
+type Reading = ValueProxy<JsonObject> | { [key: string]: Reading };
 
 type EventRange = Pick<EventSelection, "from" | "to" | "filter">;
 
@@ -78,25 +86,60 @@ function partsOf(
   return parts.map((part) => ({ ...range, filter: [...range.filter, part] }));
 }
 
-function columnsOf(
+function pathsOf(
   { timeField }: EventStreamSchema,
   fields: readonly string[] | undefined,
 ): string[] | undefined {
   return (
     fields && [
-      ...new Set([
-        "_id",
-        timeField,
-        ...fields.map((path) => path.split(".")[0]),
-      ]),
+      "_id",
+      timeField,
+      ...fields.map((path) => (MayReadList(path) ? path.split(".")[0] : path)),
     ]
   );
+}
+
+/**
+ * The `null` in the place of nothing keeps MongoDB from reading a path in every
+ * element of a list.
+ */
+function readingOf(
+  value: ValueProxy<JsonObject>,
+  paths: readonly Path[],
+): Reading {
+  if (paths.some((path) => path.length === 0)) return value;
+  return Object.fromEntries(
+    [...ByFirstKey(paths)].map(([key, rest]) => [
+      key,
+      readingOf(value.default(null).cast<JsonObject>().key(key), rest),
+    ]),
+  );
+}
+
+function readPaths(
+  rows: Stream<EventRow>,
+  paths: readonly string[],
+): Stream<EventRow> {
+  const columns = ByFirstKey(paths.map((path) => path.split(".")));
+  if (!paths.some((path) => path.includes("."))) {
+    return rows.pluck(...columns.keys()).cast<EventRow>();
+  }
+  return rows
+    .map((row) =>
+      Object.fromEntries(
+        [...columns].map(([column, rest]) => [
+          column,
+          readingOf(row.key(column).cast<JsonObject>(), rest),
+        ]),
+      ),
+    )
+    .cast<EventRow>();
 }
 
 function sliceOf(
   selected: Selection<EventRow>,
   order: readonly string[],
-  { direction, offset, limit, columns }: Slice,
+  { direction, offset, limit, paths }: Slice,
 ): Stream<EventRow> {
   const rows = order
     .reduce<Stream<EventRow>>(
@@ -104,7 +147,7 @@ function sliceOf(
       selected,
     )
     .slice(offset, limit);
-  return columns ? rows.pluck(...columns).cast<EventRow>() : rows;
+  return paths ? readPaths(rows, paths) : rows;
 }
 
 export async function ReadPage(
@@ -118,7 +161,7 @@ export async function ReadPage(
     sort.field === "_id"
       ? ["_id"]
       : [...new Set(["_id", schema.timeField, sort.field])];
-  const columns = columnsOf(schema, fields);
+  const paths = pathsOf(schema, fields);
   const found: EventRow[] = [];
   let toSkip = page.offset;
   for (const part of partsOf(
@@ -131,7 +174,7 @@ export async function ReadPage(
       direction: sort.direction,
       offset: toSkip,
       limit: limit - found.length,
-      columns,
+      paths,
     }).run();
     for (const row of read) found.push(row);
     if (found.length === limit) break;
@@ -161,14 +204,14 @@ export async function ReadNewest(
   { from, to, filter }: EventRange,
   { field, values, limit, fields }: EventNewestRequest,
 ): Promise<EventRow[]> {
-  const columns = columnsOf(schema, fields);
+  const paths = pathsOf(schema, fields);
   const slices = values.map((value) => {
     const holdsValue: EventCondition = { field, op: "eq", value };
     const range = { from, to, filter: [...filter, holdsValue] };
     return sliceOf(
       SelectEvents(table, schema, range),
       ["_id", schema.timeField],
-      { direction: "desc", offset: 0, limit, columns },
+      { direction: "desc", offset: 0, limit, paths },
     );
   });
   const found: EventRow[][] = [];

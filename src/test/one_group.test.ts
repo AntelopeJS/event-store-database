@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
-import { Query } from "@antelopejs/interface-database";
 import {
   EventField,
   GetEventRollup,
@@ -11,6 +10,8 @@ import {
   TimeField,
   WorkspaceEvent,
 } from "@antelopejs/interface-event-store";
+
+import { givenDuring } from "./helpers/given-rows";
 
 const NOW = new Date("2026-03-20T12:30:00.000Z");
 const TODAY = new Date("2026-03-20T00:00:00.000Z");
@@ -37,35 +38,6 @@ const RouteHours = RegisterEventRollup(Call, "route_hours", {
 
 const calls = (at: Date, routes: readonly (string | undefined)[]) =>
   routes.map((route) => ({ at, status: 200, route }));
-
-/** Adds each row that a cursor gives to `given`, as JSON. */
-function observeCursors(given: string[]): void {
-  const { mock: observed } = mock.method(
-    Query.prototype,
-    "cursor",
-    async function* observing(this: Query<object[]>) {
-      observed.restore();
-      const rows = this.cursor();
-      observeCursors(given);
-      for await (const row of rows) {
-        given.push(JSON.stringify(row));
-        yield row;
-      }
-    },
-  );
-}
-
-/** What the queries give while `work` runs, as JSON. */
-async function givenDuring(work: () => Promise<void>): Promise<string> {
-  const given: string[] = [];
-  observeCursors(given);
-  const runs = mock.method(Query.prototype, "run").mock;
-  await work();
-  for (const { result } of runs.calls) {
-    given.push(JSON.stringify(await result));
-  }
-  return given.join("\n");
-}
 
 describe("a read of a rollup about one value of its first group", () => {
   let workspace: string;
