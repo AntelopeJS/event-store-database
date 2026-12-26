@@ -141,7 +141,9 @@ export function Meets(
         ? isFilledAt(row, field)
         : value.ne(condition.value);
     case "in":
-      return anyOf(condition.value.map((each) => value.eq(each)));
+      return ValueProxy.constant<EventScalar[]>([...condition.value]).includes(
+        value.cast<EventScalar>(),
+      );
     case "lt":
       return ordered
         .lt(condition.value)
