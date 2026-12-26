@@ -34,8 +34,8 @@ importers:
         specifier: ~1.9.5
         version: 1.9.5(socks@2.8.11)
       '@antelopejs/postgres':
-        specifier: ~0.4.14
-        version: 0.4.14
+        specifier: ~0.4.15
+        version: 0.4.15
       '@antelopejs/tooling-configs':
         specifier: ~0.11.8
         version: 0.11.12(eslint-plugin-perfectionist@5.14.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.9.3))(knip@6.57.0(@clack/prompts@1.9.0))(oxfmt@0.82.0)(oxlint@1.97.0(oxlint-tsgolint@7.1.2000))(playwright-core@1.65.2)
@@ -231,9 +231,9 @@ packages:
     resolution: {integrity: sha512-QBPPZwL8Y1UjiZ3pi83hlhXdCf7svf3De++wxfRPEkFZa98y/mN/t/PxLFEIWBlfHK7zy3RG4tGQZ88NRIRp3w==}
     engines: {node: '>=20.19.0'}
 
-  '@antelopejs/postgres@0.4.14':
-    resolution: {integrity: sha512-VURM+vFjLymYwk/SFvMAHdiX4dBQ705FxtzRAYpL3rk4n4MTzxMeXBZGca6JGaBjfoOqyR9tv2tp5JSGEpkyuA==}
-    engines: {node: '>=22'}
+  '@antelopejs/postgres@0.4.15':
+    resolution: {integrity: sha512-NmDPr2KAONqugfM0jDrKUhvrxTBeRBQo0IMWjlvpP9fplwj3Ogsfzxnnqn3RfDfKUDyl8u1w0iy/8/g7G7xxVA==}
+    engines: {node: '>=24'}
 
   '@antelopejs/tooling-configs@0.11.12':
     resolution: {integrity: sha512-sM6acz/+p8PiU6rUec5TNUre4qMNYv4z4WH/0/hV7DDLh6G4eVhaSWAP5RjIHYErfgpmocnjo13UjJjaB8BlZg==}
@@ -3752,7 +3752,7 @@ snapshots:
       - snappy
       - socks
 
-  '@antelopejs/postgres@0.4.14':
+  '@antelopejs/postgres@0.4.15':
     dependencies:
       '@antelopejs/interface-core': 0.5.5
       '@antelopejs/interface-database': 0.4.7(@antelopejs/interface-core@0.5.5)
