@@ -6,11 +6,31 @@ import type { TestDatabase } from "./test-database";
 
 const VERSION = "8.0.8";
 const DATABASE = "event_store_database_test";
+const OPEN_FILES_NEEDED = 64_000;
 
 let server: MongoMemoryReplSet | undefined;
 
+/**
+ * Each table and each index is an open file, for minutes after it is dropped. A
+ * server that reaches its limit crashes in the middle of any test.
+ */
+async function checkOpenFiles(url: string): Promise<void> {
+  const client = await MongoClient.connect(url);
+  const { extra } = await client.db().admin().command({ hostInfo: 1 });
+  await client.close();
+  if (extra.maxOpenFiles < OPEN_FILES_NEEDED) {
+    throw new Error(
+      `The MongoDB of MONGO_TEST_URL may open ${extra.maxOpenFiles} files, and crashes once a few runs of the tests need more. Start it with a limit of ${OPEN_FILES_NEEDED}, as "ulimit -n" sets it.`,
+    );
+  }
+}
+
 async function serverUrl(): Promise<string> {
-  if (process.env.MONGO_TEST_URL) return process.env.MONGO_TEST_URL;
+  const { MONGO_TEST_URL: given } = process.env;
+  if (given) {
+    await checkOpenFiles(given);
+    return given;
+  }
   server = await MongoMemoryReplSet.create({ binary: { version: VERSION } });
   return server.getUri();
 }
