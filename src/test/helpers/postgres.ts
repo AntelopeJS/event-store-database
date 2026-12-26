@@ -1,5 +1,5 @@
 import { construct, destroy } from "@antelopejs/postgres";
-import { WaitForAllIndexes } from "@antelopejs/postgres/dist/implementations/database/schema";
+import { Schema } from "@antelopejs/interface-database";
 import {
   PostgreSqlContainer,
   type StartedPostgreSqlContainer,
@@ -32,6 +32,12 @@ async function serverUrl(): Promise<string> {
   return container.getConnectionUri();
 }
 
+async function indexesBuilt(): Promise<void> {
+  await Promise.allSettled(
+    [...Schema.list().values()].map((schema) => schema.waitForIndexes().run()),
+  );
+}
+
 export const postgres: TestDatabase = {
   fitsTables: true,
   async create() {
@@ -48,10 +54,10 @@ export const postgres: TestDatabase = {
   configOf: (url) => ({ url }),
   connect: (url) => construct({ url }),
   async disconnect() {
-    await WaitForAllIndexes();
+    await indexesBuilt();
     await destroy();
   },
-  indexesBuilt: WaitForAllIndexes,
+  indexesBuilt,
   async listingNow(url, schema) {
     const rows = await query<{ line: string }>(
       url,

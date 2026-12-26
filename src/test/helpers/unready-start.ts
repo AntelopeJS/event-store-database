@@ -60,6 +60,7 @@ async function run(answer: string): Promise<void> {
   const database = await testDatabase();
   await database.connect(url);
   const outcome = await startWith(answer);
+  mock.restoreAll();
   await database.disconnect();
   process.send?.(outcome);
 }
