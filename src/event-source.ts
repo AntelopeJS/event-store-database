@@ -1,5 +1,6 @@
 import type { Selection, Table } from "@antelopejs/interface-database";
 import type {
+  EventCondition,
   EventPartition,
   EventStreamDefinition,
   EventStreamSchema,
@@ -17,6 +18,8 @@ export interface EventSource {
   definition: EventStreamDefinition;
   /** What is stored of the declarations, the rollups no longer declared included. */
   stored: EventStreamSchema;
+  /** The conditions that `EventsIn` takes the events on. Every event when left out. */
+  filter?: readonly EventCondition[];
 }
 
 export function TimeOf(
@@ -27,10 +30,10 @@ export function TimeOf(
 }
 
 export function EventsIn(
-  { table, definition }: EventSource,
+  { table, definition, filter = [] }: EventSource,
   range: TimeRange,
 ): Selection<EventRow> {
-  return SelectEvents(table, definition, { ...BoundsOf(range), filter: [] });
+  return SelectEvents(table, definition, { ...BoundsOf(range), filter });
 }
 
 /**

@@ -54,6 +54,14 @@ interface Figure {
   read: (event: EventRow) => PlainFigure;
 }
 
+/** The one value of the first group that a read is about. */
+export interface OneGroup {
+  name: string;
+  /** What the group reads of an event. */
+  path: string;
+  value: EventScalar | null;
+}
+
 interface Split {
   name: string;
   isDate: boolean;
@@ -283,6 +291,20 @@ export class Rollup {
         ]),
       ),
     };
+  }
+
+  /** The value a filter asks of the first group, or nothing when it takes several. */
+  oneGroupOf(filter: EventRollupSelection["filter"]): OneGroup | undefined {
+    const [first] = Object.entries(this.schema.groups);
+    if (!first) return undefined;
+    const [name, path] = first;
+    for (const condition of filter) {
+      if (!("op" in condition) || condition.op !== "eq") continue;
+      if (condition.field === name) {
+        return { name, path, value: condition.value };
+      }
+    }
+    return undefined;
   }
 
   /** Whether a selection is about a row. */

@@ -70,10 +70,16 @@ const HAS_TYPE: Record<ColumnType, (row: RowProxy, field: string) => Test> = {
   },
 };
 
-function isAlikeInQueries(
+/**
+ * Whether every database takes the rows on a condition that this module does. They
+ * differ on the case and the order of texts, on whether an object in a `json`
+ * field is a value, and on a path into a list.
+ */
+export function IsAlikeInQueries(
   schema: EventStreamSchema,
   condition: FieldCondition,
 ): boolean {
+  if (LIST_INDEX.test(condition.field)) return false;
   switch (condition.op) {
     case "eq":
     case "ne":
@@ -88,11 +94,7 @@ function isAlikeInQueries(
   }
 }
 
-/**
- * Whether every database gives the figures of a rollup as this module does. They
- * differ on the case and the order of texts, on whether an object in a `json`
- * field is a value, and on a path into a list.
- */
+/** Whether every database gives the figures of a rollup as this module does. */
 function isGroupable(
   schema: EventStreamSchema,
   { groups, figures }: EventRollupSchema,
@@ -107,10 +109,9 @@ function isGroupable(
     ...Object.values(figures).flatMap((figure) =>
       figure.op === "count" ? [] : figure.path,
     ),
-    ...conditions.map(({ field }) => field),
   ];
   return (
-    conditions.every((condition) => isAlikeInQueries(schema, condition)) &&
+    conditions.every((condition) => IsAlikeInQueries(schema, condition)) &&
     !paths.some((path) => LIST_INDEX.test(path))
   );
 }
