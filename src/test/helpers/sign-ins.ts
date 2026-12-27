@@ -9,6 +9,12 @@ import {
   WorkspaceEvent,
 } from "@antelopejs/interface-event-store";
 
+/**
+ * How an instance ends that dies on a write. A signal would not do: Windows
+ * reports none, and gives a killed process the exit code of a crash.
+ */
+export const DIED_ON_WRITE = 86;
+
 @RegisterEventStream("sign_ins", {
   retention: { days: 20 },
   storedIn: { schema: "sign-ins" },

@@ -3,7 +3,7 @@ import { WriteObservers } from "@antelopejs/interface-database";
 import { ApplyEventRetention } from "@antelopejs/interface-event-store";
 
 import { construct } from "../../index";
-import { signInsOf } from "./sign-ins";
+import { DIED_ON_WRITE, signInsOf } from "./sign-ins";
 import { testDatabase } from "./test-database";
 
 async function runInstance({
@@ -19,7 +19,7 @@ async function runInstance({
   await signInsOf(workspace).count();
   WriteObservers.register(({ table, operation }) => {
     if (`${table} ${operation}` === lastWrite) {
-      process.kill(process.pid, "SIGKILL");
+      process.exit(DIED_ON_WRITE);
     }
   });
   process.send?.("ready");
