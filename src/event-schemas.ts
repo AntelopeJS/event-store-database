@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Logging } from "@antelopejs/interface-core/logging";
-import { Schema } from "@antelopejs/interface-database";
+import { Schema, ValueProxy } from "@antelopejs/interface-database";
 import type {
   EventPartition,
   EventStreamDefinition,
@@ -13,6 +13,7 @@ import type {
 
 import type { EventSource } from "./event-source";
 import { type EventRow, EventTableOf, IsEventTable } from "./event-table";
+import { UnionOf } from "./selection";
 import type { AdmittedStream, EventStreams } from "./streams";
 
 type EventSchema = Schema<Record<string, EventRow>>;
@@ -30,6 +31,7 @@ const EVENTS_SCHEMA = "event-store";
 const LONGEST_START_S = 90;
 const MS_PER_S = 1000;
 const REFUSED_FOR_MS = 60_000;
+const INSTANCES_PER_QUERY = 50;
 
 function schemaIdOf({ storedIn }: EventStreamDefinition): string {
   return storedIn?.schema ?? EVENTS_SCHEMA;
@@ -188,12 +190,62 @@ export class EventSchemas {
     return this.withSchema(stream, (schema) => schema.listInstances().run());
   }
 
+  /** Which of these workspaces hold an event of a stream. */
+  async instancesWithEvents(
+    stream: string,
+    instances: readonly string[],
+  ): Promise<string[]> {
+    const holding: string[] = [];
+    for (let at = 0; at < instances.length; at += INSTANCES_PER_QUERY) {
+      const some = instances.slice(at, at + INSTANCES_PER_QUERY);
+      const found = await this.instancesFoundAtOnce(stream, some).catch(() =>
+        this.instancesFoundOneByOne(stream, some),
+      );
+      holding.push(...found);
+    }
+    return holding;
+  }
+
   /** Runs `work` on what is stored about a stream besides its events. */
   async withStream<Result>(
     stream: string,
     work: (admitted: AdmittedStream) => Promise<Result>,
   ): Promise<Result> {
     return this.withSchema(stream, (_, admitted) => work(admitted));
+  }
+
+  private async instancesFoundAtOnce(
+    stream: string,
+    instances: readonly string[],
+  ): Promise<string[]> {
+    const rows = await this.withSchema(stream, (schema) =>
+      UnionOf(
+        instances.map((instance) =>
+          schema
+            .instance(instance)
+            .table(stream)
+            .slice(0, 1)
+            .map(() => ({ instance: ValueProxy.constant(instance) }))
+            .cast<{ instance: string }>(),
+        ),
+      ).run(),
+    );
+    return rows.map(({ instance }) => instance);
+  }
+
+  /** For a database that refuses a query on several workspaces, or one of these. */
+  private async instancesFoundOneByOne(
+    stream: string,
+    instances: readonly string[],
+  ): Promise<string[]> {
+    const found: string[] = [];
+    for (const tenantId of instances) {
+      const events = await this.withTable({ stream, tenantId }, ({ table }) =>
+        table.slice(0, 1).count().run(),
+      );
+      if (events > 0) found.push(tenantId);
+    }
+    return found;
   }
 
   /**
