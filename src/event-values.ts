@@ -49,13 +49,16 @@ export function ReaderAt(path: string): Reader<EventRow> {
     );
 }
 
-/** The order of two values: empty first, then numbers and booleans, then texts. */
+/**
+ * The order of two values: empty first, then numbers and booleans, then texts. A
+ * boolean comes right before the number it equals, so only equal values tie.
+ */
 export function Compare(left: PlainValue, right: PlainValue): number {
   if (left === right) return 0;
   if (left === null || right === null) return left === null ? -1 : 1;
   if (isText(left) && isText(right)) return left < right ? -1 : 1;
   if (isText(left) || isText(right)) return isText(left) ? 1 : -1;
-  return Number(left) - Number(right);
+  return Number(left) - Number(right) || (right === Number(right) ? -1 : 1);
 }
 
 function containing(text: string): (value: PlainValue) => boolean {

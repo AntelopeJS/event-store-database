@@ -188,10 +188,10 @@ export async function ReadPage(
  * Joins the queries by halves. PostgreSQL takes more than 5 seconds to plan a
  * chain of 300, and MongoDB refuses one of 1,000.
  */
-function unionOf(queries: readonly Stream<EventRow>[]): Stream<EventRow> {
+export function UnionOf<Row>(queries: readonly Stream<Row>[]): Stream<Row> {
   if (queries.length === 1) return queries[0];
   const half = Math.ceil(queries.length / 2);
-  return unionOf(queries.slice(0, half)).union(unionOf(queries.slice(half)));
+  return UnionOf(queries.slice(0, half)).union(UnionOf(queries.slice(half)));
 }
 
 /**
@@ -217,7 +217,7 @@ export async function ReadNewest(
   const found: EventRow[][] = [];
   for (let start = 0; start < slices.length; start += VALUES_PER_QUERY) {
     const some = slices.slice(start, start + VALUES_PER_QUERY);
-    found.push(await unionOf(some).run());
+    found.push(await UnionOf(some).run());
   }
   return found.flat();
 }

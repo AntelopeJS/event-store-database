@@ -10,7 +10,7 @@ import { ApplyEventRetention } from "@antelopejs/interface-event-store";
 
 import { Bookkeeping } from "../bookkeeping";
 import { NightlyPurge } from "../nightly-purge";
-import { memberDaysOf, signInsOf } from "./helpers/sign-ins";
+import { DIED_ON_WRITE, memberDaysOf, signInsOf } from "./helpers/sign-ins";
 
 const MS_PER_MINUTE = 60_000;
 const MS_PER_DAY = 86_400_000;
@@ -131,7 +131,7 @@ describe("figures kept from one read to the next", () => {
       LAST_WRITE: "sign_ins insert",
     });
 
-    assert.equal(await work(), "SIGKILL");
+    assert.equal(await work(), DIED_ON_WRITE);
     const counted = await readOnceChangesAreOver(workspace);
     assert.ok(counted.includes(`${dayOf(5)} eve: 1, null`), counted.join("\n"));
   });
@@ -295,7 +295,7 @@ describe("retention applied by several instances", () => {
       const work = await startWaitingInstance(workspace, {
         LAST_WRITE: lastWrite,
       });
-      assert.equal(await work(), "SIGKILL");
+      assert.equal(await work(), DIED_ON_WRITE);
       assert.ok((await signInsOf(workspace).count()) > 1);
       assert.deepEqual(await memberDaysOf(workspace), figures);
 

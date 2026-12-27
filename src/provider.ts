@@ -121,20 +121,14 @@ export function CreateProvider(
       ),
     listStreams: async () => streams.definitions(),
     listTenants: async (stream) => {
-      const tenants = new Set(
+      const kept = new Set(
         await schemas.withStream(stream, ({ stored }) =>
           rollups.tenants(stored),
         ),
       );
-      for (const tenantId of await schemas.listInstances(stream)) {
-        if (tenants.has(tenantId)) continue;
-        const events = await schemas.withTable(
-          { stream, tenantId },
-          ({ table }) => table.slice(0, 1).count().run(),
-        );
-        if (events > 0) tenants.add(tenantId);
-      }
-      return [...tenants];
+      const listed = await schemas.listInstances(stream);
+      const others = listed.filter((tenantId) => !kept.has(tenantId));
+      return [...kept, ...(await schemas.instancesWithEvents(stream, others))];
     },
     expireEvents: (partition, to) =>
       schemas.withTable(partition, (source) => rollups.expire(source, to)),
