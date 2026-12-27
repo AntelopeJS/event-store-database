@@ -25,6 +25,26 @@ class Import extends WorkspaceEvent {
 
 const imported = (_id: string) => ({ _id, at: START, source: "file" });
 
+/** Runs `work` between the first query that the database refuses and its answer. */
+function onceRefused(work: () => Promise<void>): void {
+  const { mock: watched } = mock.method(
+    Query.prototype,
+    "run",
+    async function watching(this: Query<unknown>) {
+      watched.restore();
+      const answer = this.run();
+      onceRefused(work);
+      try {
+        return await answer;
+      } catch (error) {
+        mock.restoreAll();
+        await work();
+        throw error;
+      }
+    },
+  );
+}
+
 describe("an _id that another workspace of the stream holds", () => {
   let holder: string;
   let holding: EventStream<Import>;
@@ -76,19 +96,7 @@ describe("an _id that another workspace of the stream holds", () => {
   it("is stored when a purge frees it before the append looks for it", async () => {
     const event = imported(randomUUID());
     await holding.append([event]);
-    mock.method(
-      Query.prototype,
-      "run",
-      async function purgedOnceRefused(this: Query<unknown>) {
-        try {
-          return await this.run();
-        } catch (error) {
-          await holding.purge({ from: START });
-          throw error;
-        }
-      },
-      { times: 1 },
-    );
+    onceRefused(() => holding.purge({ from: START }));
 
     await importing.append([event]);
 

@@ -157,7 +157,7 @@ export class EventSchemas {
   ): Promise<Result> {
     return this.withSchema(stream, async (schema, admitted) => {
       const instance = tenantId ?? admitted.definition.storedIn?.instance;
-      await this.createInstance(schema, instance);
+      await this.createInstance(schema, instance, tenantId);
       const table = schema.instance(instance).table(stream);
       return work({ partition: { stream, tenantId }, table, ...admitted });
     });
@@ -379,13 +379,19 @@ export class EventSchemas {
     return table;
   }
 
+  /**
+   * Lists a workspace again on each append: another module can have destroyed it
+   * since, and retention finds only the workspaces that are listed.
+   */
   private async createInstance(
     schema: EventSchema,
     instance: string | undefined,
+    tenantId: string | undefined,
   ): Promise<void> {
+    const isProjectWide = tenantId === undefined;
     const key = JSON.stringify([schema.id, instance]);
-    if (this.instances.has(key)) return;
+    if (isProjectWide && this.instances.has(key)) return;
     await schema.createInstance(instance).run();
-    this.instances.add(key);
+    if (isProjectWide) this.instances.add(key);
   }
 }
