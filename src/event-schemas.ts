@@ -19,9 +19,17 @@ type EventSchema = Schema<Record<string, EventRow>>;
 
 type SourceWork<Result> = (source: EventSource) => Promise<Result>;
 
+/** A table that could not be defined, because of its columns or of a lost connection. */
+interface Refusal {
+  error: Error;
+  waitMs: number;
+  triedAgainAt: number;
+}
+
 const EVENTS_SCHEMA = "event-store";
 const LONGEST_START_S = 90;
 const MS_PER_S = 1000;
+const REFUSED_FOR_MS = 60_000;
 
 function schemaIdOf({ storedIn }: EventStreamDefinition): string {
   return storedIn?.schema ?? EVENTS_SCHEMA;
@@ -104,7 +112,7 @@ export class EventSchemas {
     EventStreamDefinition,
     TableDefinition
   >();
-  private readonly refusals = new WeakMap<EventStreamDefinition, Error>();
+  private readonly refusals = new WeakMap<EventStreamDefinition, Refusal>();
   private readonly outsideCallerContext = AsyncLocalStorage.snapshot();
 
   constructor(private readonly streams: EventStreams) {}
@@ -207,7 +215,7 @@ export class EventSchemas {
         const schema = await this.open(schemaIdOf(definition));
         const table = tableNamed(schema.definition, stream);
         const refusal = this.refusals.get(definition);
-        if (!table && refusal) throw refusal;
+        if (!table && refusal) throw refusal.error;
         if (!table) continue;
         checkColumns(definition, table);
         try {
@@ -238,7 +246,7 @@ export class EventSchemas {
     const definitions = streams.map(({ definition }) => definition);
     const added = definitions.filter((stream) => {
       if (schemaIdOf(stream) !== schemaId) return false;
-      if (this.refusals.has(stream)) return false;
+      if (this.isRefused(stream)) return false;
       const table = tableNamed(defined, stream.name);
       return !table || (IsEventTable(table) && table !== this.tableOf(stream));
     });
@@ -254,7 +262,9 @@ export class EventSchemas {
       ),
     });
     try {
-      return await whenAccepted(schema);
+      await whenAccepted(schema);
+      for (const stream of added) this.refusals.delete(stream);
+      return schema;
     } catch {
       return isCurrent(schema)
         ? this.defineOneByOne(schemaId, defined, added)
@@ -264,7 +274,8 @@ export class EventSchemas {
 
   /**
    * Adds the tables that the database module takes to a schema, and keeps out
-   * the others: a refused table makes it refuse every table of the schema.
+   * the others: a refused table makes it refuse every table of the schema. So a
+   * refused one is tried again later, after twice as long each time.
    */
   private async defineOneByOne(
     schemaId: string,
@@ -280,19 +291,32 @@ export class EventSchemas {
       });
       try {
         schema = await whenAccepted(next);
+        this.refusals.delete(stream);
       } catch (cause) {
         if (!isCurrent(next)) return this.define(schemaId);
         schema = await whenAccepted(new Schema(schemaId, schema.definition));
-        this.refusals.set(
-          stream,
-          new Error(
-            `Event stream ${stream.name}: the database refuses its table`,
-            { cause },
-          ),
-        );
+        this.refuse(stream, cause);
       }
     }
     return schema;
+  }
+
+  private isRefused(stream: EventStreamDefinition): boolean {
+    const refusal = this.refusals.get(stream);
+    return refusal !== undefined && refusal.triedAgainAt > Date.now();
+  }
+
+  private refuse(stream: EventStreamDefinition, cause: unknown): void {
+    const last = this.refusals.get(stream);
+    const waitMs = last ? last.waitMs * 2 : REFUSED_FOR_MS;
+    this.refusals.set(stream, {
+      error: new Error(
+        `Event stream ${stream.name}: the database refuses its table`,
+        { cause },
+      ),
+      waitMs,
+      triedAgainAt: Date.now() + waitMs,
+    });
   }
 
   private tableOf(stream: EventStreamDefinition): TableDefinition {
