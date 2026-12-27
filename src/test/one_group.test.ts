@@ -47,8 +47,9 @@ describe("a read of a rollup about one value of its first group", () => {
     mock.timers.enable({ apis: ["Date"], now: NOW });
   });
 
-  afterEach(() => {
+  afterEach(async function leaveNothingForTheCopySuites() {
     mock.restoreAll();
+    await GetEventStream(Call, workspace).purge({ from: LAST_MONTH });
     mock.timers.reset();
   });
 
