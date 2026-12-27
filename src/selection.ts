@@ -31,6 +31,7 @@ type EventRange = Pick<EventSelection, "from" | "to" | "filter">;
 /** The last date that PostgreSQL writes as JavaScript reads it. */
 export const LATEST = new Date("9999-12-31T23:59:59.999Z");
 const NEXT_MILLISECOND = 1;
+const AFTER_LATEST = new Date(LATEST.getTime() + NEXT_MILLISECOND);
 const VALUES_PER_QUERY = 500;
 
 export function SelectEvents(
@@ -40,7 +41,7 @@ export function SelectEvents(
 ): Selection<EventRow> {
   const ranged =
     from || to
-      ? table.between(schema.timeField, from ?? EARLIEST, to ?? LATEST)
+      ? table.between(schema.timeField, from ?? EARLIEST, to ?? AFTER_LATEST)
       : table;
   return filter.reduce<Selection<EventRow>>(
     (rows, condition) => rows.filter((row) => Meets(row, schema, condition)),
