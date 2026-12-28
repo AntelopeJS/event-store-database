@@ -9,6 +9,7 @@ import {
   NotesIn,
   type RowOrigin,
 } from "./bookkeeping";
+import { DeleteSpans } from "./deadlocks";
 import { ChunksOf } from "./kept-rows";
 import { Meanwhile } from "./meanwhile";
 import { DAY, HOUR, RangeOf, StartOf, type TimeRange } from "./time-range";
@@ -189,10 +190,11 @@ export class EventChanges {
       const ids = stale.flatMap(({ _id, basis }) =>
         outdated.has(basis) ? _id : [],
       );
-      await NotesIn(spans.getAll(ids), partition, range)
-        .filter((span) => ValueProxy.constant(some).includes(span.key("basis")))
-        .delete()
-        .run();
+      await DeleteSpans(
+        NotesIn(spans.getAll(ids), partition, range).filter((span) =>
+          ValueProxy.constant(some).includes(span.key("basis")),
+        ),
+      );
     }
   }
 
@@ -234,7 +236,7 @@ export class EventChanges {
         partitionOf(stream, tenant),
         { from, to: from + DAY },
       ).filter((span) => span.key("origin").eq(origin));
-      await readBefore.delete().run();
+      await DeleteSpans(readBefore);
       await old
         .filter((change) => change.key("_id").eq(_id))
         .delete()
