@@ -191,7 +191,7 @@ Three changes make a read count stored days again:
 
 A `restore`, and a `rewrite` of any other field, leave the counts of the stored days as they are.
 
-A read loads one row for each group and each hour or day of its range, so group on values that repeat. Once stored, 18,250 rows (365 days of 50 routes) take 69 ms on PostgreSQL and 88 ms on MongoDB. A day whose rows take more than 4 MB as JSON, about 20,000 groups with 26 figures, is not stored, and every read counts it.
+A read loads one row for each group and each hour or day of its range, so group on values that repeat. Once stored, 18,250 rows (365 days of 50 routes) take 69 ms on PostgreSQL and 88 ms on MongoDB. A day whose rows take more than 15 MB as JSON, about 75,000 groups with 26 figures, is not stored, and every read counts it, because a MongoDB document holds 16 MB.
 
 ### What the database counts
 

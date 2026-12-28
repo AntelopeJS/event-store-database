@@ -54,3 +54,10 @@ export function CutInParts(
     rowsByGroup: [Object.fromEntries(entries)],
   }));
 }
+
+/** How long the rows of a part are with the names of their groups, in UTF-8. */
+export function BytesOf({ rowsByGroup }: RowsPart): number {
+  return rowsByGroup
+    .flatMap((byGroup) => Object.entries(byGroup).flat())
+    .reduce((bytes, text) => bytes + Buffer.byteLength(text), 0);
+}
