@@ -18,17 +18,20 @@ import { memberDaysOf, signInsOf } from "./helpers/sign-ins";
 
 const MS_PER_DAY = 86_400_000;
 const member = new AsyncLocalStorage<string>();
-const retentionReaders: (string | undefined)[] = [];
 
-@RegisterEventStream("visits", {
-  retention: () => {
-    retentionReaders.push(member.getStore());
-    return { days: 30 };
-  },
-})
-class Visit extends ProjectEvent {
-  @TimeField() declare at: Date;
-  @EventField("string") declare name: string;
+/** Declares a stream that no call on another one has stored the declaration of. */
+function declareVisits(onRetentionRead: () => void) {
+  @RegisterEventStream("visits", {
+    retention: () => {
+      onRetentionRead();
+      return { days: 30 };
+    },
+  })
+  class Visit extends ProjectEvent {
+    @TimeField() declare at: Date;
+    @EventField("string") declare name: string;
+  }
+  return GetEventStream(Visit);
 }
 
 describe("calls made in the request of a member", () => {
@@ -42,7 +45,10 @@ describe("calls made in the request of a member", () => {
   after(() => WriteObservers.unregister(observe));
 
   it("write outside of that request, and read the retention inside", async () => {
-    const visits = GetEventStream(Visit);
+    const retentionReaders: (string | undefined)[] = [];
+    const visits = declareVisits(() => {
+      retentionReaders.push(member.getStore());
+    });
 
     await member.run("Ada", async () => {
       await visits.append([
