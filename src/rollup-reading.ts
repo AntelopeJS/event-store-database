@@ -157,7 +157,9 @@ export class RollupReading {
 
   /**
    * The rows of what is not over yet, which no span keeps. Reads of any range
-   * that start together and take the same groups count it once.
+   * that start together and take the same groups count it once. On MongoDB, a read
+   * about `null` counts every group: the rows of `null` include the values of
+   * another type than their field, which a query for `null` misses.
    */
   private countRunningHour(
     range: TimeRange,
@@ -169,7 +171,11 @@ export class RollupReading {
       op: "eq" as const,
       value: this.only.value,
     };
-    const filter = asked && IsAlikeInQueries(definition, asked) ? [asked] : [];
+    const isMissedByQuery = first.ranksNull && asked?.value === null;
+    const filter =
+      asked && !isMissedByQuery && IsAlikeInQueries(definition, asked)
+        ? [asked]
+        : [];
     const key = PartitionKey(
       partition,
       this.rollup.name,

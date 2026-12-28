@@ -92,6 +92,15 @@ export function IsNumberAt(row: RowProxy, path: string): ValueProxy<boolean> {
   return isLike(ValueAt(row, path).cast<Ordered>(), 0);
 }
 
+/** Whether a text, a number or a boolean is stored at a path, and no list or object. */
+export function IsScalarAt(row: RowProxy, path: string): ValueProxy<boolean> {
+  const value = ValueAt(row, path);
+  return isLike(value.cast<Ordered>(), "")
+    .or(IsNumberAt(row, path))
+    .or(value.eq(true))
+    .or(value.eq(false));
+}
+
 function containing(text: string): string {
   return `(?i)${text.replace(REGEX_SYNTAX, String.raw`\$&`)}`;
 }

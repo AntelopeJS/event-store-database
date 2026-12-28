@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
+import { Schema } from "@antelopejs/interface-database";
 import {
   EventField,
   GetEventRollup,
@@ -12,6 +13,7 @@ import {
 } from "@antelopejs/interface-event-store";
 
 import { givenDuring } from "./helpers/given-rows";
+import { testDatabase } from "./helpers/test-database";
 
 const NOW = new Date("2026-03-20T12:30:00.000Z");
 const TODAY = new Date("2026-03-20T00:00:00.000Z");
@@ -19,6 +21,7 @@ const THIS_HOUR = new Date("2026-03-20T12:00:00.000Z");
 const YESTERDAY = new Date("2026-03-19T10:00:00.000Z");
 const LAST_MONTH = new Date("2026-02-20T00:00:00.000Z");
 const MS_TO_SETTLE = 10 * 60_000;
+const MS_PER_HOUR = 3_600_000;
 const OTHER_ROUTES = 500;
 const ASKED = "GET:/asked";
 
@@ -124,6 +127,23 @@ describe("a read of a rollup about one value of its first group", () => {
       ]);
     }
     assert.deepEqual(await read("never called"), []);
+  });
+
+  it("counts a value of another type as none, in a running hour as in one that ended", async function () {
+    if ((await testDatabase()).fitsTables) this.skip();
+    await GetEventStream(Call, workspace).append(calls(THIS_HOUR, [undefined]));
+    await Schema.list()
+      .get("event-store")
+      ?.instance(workspace)
+      .table("one_group_calls")
+      .insert({ _id: randomUUID(), at: THIS_HOUR, status: 200, route: ["a"] })
+      .run();
+
+    const running = await read(null);
+    mock.timers.tick(MS_PER_HOUR);
+
+    assert.deepEqual(running, ["2026-03-20T12 null 2"]);
+    assert.deepEqual(await read(null), running);
   });
 
   it("counts an event that arrives after its day was counted", async () => {
