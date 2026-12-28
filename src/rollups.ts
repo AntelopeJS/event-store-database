@@ -13,6 +13,7 @@ import {
 } from "@antelopejs/interface-event-store";
 
 import { type Notes, NotesIn } from "./bookkeeping";
+import { DeleteSpans } from "./deadlocks";
 import { EventChanges, PartitionKey } from "./event-changes";
 import {
   EachEventIn,
@@ -265,14 +266,14 @@ export class Rollups {
         );
       });
     }
-    await NotesIn(
-      notes.table("counted_spans"),
-      partition,
-      RangeOf(selection),
-      rollup.name,
-    )
-      .delete()
-      .run();
+    await DeleteSpans(
+      NotesIn(
+        notes.table("counted_spans"),
+        partition,
+        RangeOf(selection),
+        rollup.name,
+      ),
+    );
   }
 
   private async storedNow({
@@ -343,7 +344,7 @@ export class Rollups {
     await ChangeInParts(counted, checkTurn, (ids, range) =>
       EventsOf(source, ids, range).delete().run(),
     );
-    await NotesIn(notes.table("counted_spans"), partition, day).delete().run();
+    await DeleteSpans(NotesIn(notes.table("counted_spans"), partition, day));
   }
 
   private async inTurn(
@@ -363,13 +364,9 @@ export class Rollups {
     await this.inTurn(partition, (writing) =>
       this.changes.whileChangingAny(partition, async () => {
         await work(writing);
-        await NotesIn(
-          writing.notes.table("counted_spans"),
-          partition,
-          RangeOf(),
-        )
-          .delete()
-          .run();
+        await DeleteSpans(
+          NotesIn(writing.notes.table("counted_spans"), partition, RangeOf()),
+        );
       }),
     );
   }

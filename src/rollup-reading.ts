@@ -8,6 +8,7 @@ import {
   type SpanPart,
   type StoredRows,
 } from "./bookkeeping";
+import { DeleteSpans, WasUndone } from "./deadlocks";
 import {
   type EventChanges,
   PartitionKey,
@@ -405,6 +406,10 @@ export class RollupReading {
     }));
   }
 
+  /**
+   * Stores what was read, for the reads to come. It stops at an insert that a
+   * deadlock undid: the other write went on, so these rows may be the older ones.
+   */
   private async store(
     kind: SpanKind,
     read: RowsByStart,
@@ -431,16 +436,24 @@ export class RollupReading {
       };
     });
     if (spans.length === 0) return;
+    for (const rows of this.insertsOf(spans, read)) {
+      const insert = this.spans.insert(rows, { conflict: "replace" });
+      if (await WasUndone(insert)) break;
+    }
+    await this.deleteReplaced(kind, [...read.keys()]);
+  }
+
+  private *insertsOf(
+    spans: readonly CountedSpan[],
+    read: RowsByStart,
+  ): Generator<(CountedSpan | SpanPart)[]> {
     for (const chunk of ChunksOf(spans, SPANS_PER_INSERT)) {
-      await this.spans.insert(chunk, { conflict: "replace" }).run();
+      yield chunk;
       const parts = chunk.flatMap((span) =>
         this.partsOf(span, read.get(span.start.getTime()) ?? []),
       );
-      for (const some of ChunksOf(parts, PARTS_PER_INSERT)) {
-        await this.spans.insert(some, { conflict: "replace" }).run();
-      }
+      yield* ChunksOf(parts, PARTS_PER_INSERT);
     }
-    await this.deleteReplaced(kind, [...read.keys()]);
   }
 
   private idOf(
@@ -493,6 +506,6 @@ export class RollupReading {
     ).filter((span) =>
       span.key("lengthMs").eq(HOUR).or(span.key("partOfMs").eq(HOUR)),
     );
-    await hoursOfEndedDays.delete().run();
+    await DeleteSpans(hoursOfEndedDays);
   }
 }
