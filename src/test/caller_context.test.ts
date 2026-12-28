@@ -20,8 +20,13 @@ const MS_PER_DAY = 86_400_000;
 const member = new AsyncLocalStorage<string>();
 
 /** Declares a stream that no call on another one has stored the declaration of. */
-function declareVisits() {
-  @RegisterEventStream("visits", { retention: { days: 30 } })
+function declareVisits(onRetentionRead: () => void) {
+  @RegisterEventStream("visits", {
+    retention: () => {
+      onRetentionRead();
+      return { days: 30 };
+    },
+  })
   class Visit extends ProjectEvent {
     @TimeField() declare at: Date;
     @EventField("string") declare name: string;
@@ -39,8 +44,11 @@ describe("calls made in the request of a member", () => {
   beforeEach(() => writes.clear());
   after(() => WriteObservers.unregister(observe));
 
-  it("write outside of that request", async () => {
-    const visits = declareVisits();
+  it("write outside of that request, and read the retention inside", async () => {
+    const retentionReaders: (string | undefined)[] = [];
+    const visits = declareVisits(() => {
+      retentionReaders.push(member.getStore());
+    });
 
     await member.run("Ada", async () => {
       await visits.append([
@@ -51,6 +59,7 @@ describe("calls made in the request of a member", () => {
         set: { name: "" },
       });
       await ApplyEventRetention();
+      assert.equal(member.getStore(), "Ada");
     });
 
     assert.deepEqual([...writes].sort(), [
@@ -61,6 +70,7 @@ describe("calls made in the request of a member", () => {
       "visits insert by nobody",
       "visits update by nobody",
     ]);
+    assert.deepEqual(retentionReaders, ["Ada"]);
   });
 
   it("write the figures of a rollup outside of that request too", async () => {

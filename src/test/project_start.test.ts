@@ -48,6 +48,11 @@ describe("the start of a project whose database cannot tell that the indexes are
   const reasons: [title: string, answer: IndexAnswer, reason: RegExp][] = [
     ["a build fails", "failed", /the build failed$/],
     [
+      "its module does not know the call",
+      "unknown",
+      /Unknown stage 'waitForIndexes'$/,
+    ],
+    [
       "a build outlasts the time a module has to start",
       "late",
       /no answer \d+ s into the start$/,

@@ -59,6 +59,12 @@ describe("one read of more events than a call takes arguments", () => {
     internal.streams.unregister(STREAM);
   });
 
+  it("returns them all by time", async function () {
+    this.timeout(LARGE_WRITE_OR_READ_MS);
+    const { events } = await GetEventStream(Delivery).read({ limit: COUNT });
+    assertIds(events, [...oldestFirst].reverse());
+  });
+
   it("returns them all by a field some leave empty", async function () {
     this.timeout(LARGE_WRITE_OR_READ_MS);
     const { events } = await GetEventStream(Delivery).read({
