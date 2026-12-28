@@ -5,8 +5,8 @@ const OWN_URL = pathToFileURL(__filename).href;
 
 /**
  * Makes the table declarations of the DMS register through this module's copies of the database
- * interfaces, which can be on a newer line than the ones an older DMS brings. Call it in a process
- * of its own, before it imports a file of the DMS.
+ * interfaces, which can be on a newer line than the ones an older DMS brings. Call it before
+ * the first import of a file of the DMS.
  */
 export function useOwnDatabaseInterfaces(): void {
   registerHooks({
