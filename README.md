@@ -62,7 +62,7 @@ export default defineConfig({
       source: {
         type: "package",
         package: "@antelopejs/event-store-database",
-        version: "~0.1.0",
+        version: "~0.2.0",
       },
       exportPriority: { "@antelopejs/interface-event-store": -1 },
     },

@@ -1,5 +1,36 @@
 # Changelog
 
+## v0.2.0
+
+[compare changes](https://github.com/AntelopeJS/event-store-database/compare/v0.1.3...v0.2.0)
+
+### 🔥 Performance
+
+- **rollups:** Count the missing hours of today together ([#35](https://github.com/AntelopeJS/event-store-database/pull/35))
+- **rollups:** Download only the stored rows a read does not hold ([#36](https://github.com/AntelopeJS/event-store-database/pull/36))
+- **rollups:** Keep the days another read has just stored ([#37](https://github.com/AntelopeJS/event-store-database/pull/37))
+- **rollups:** Read a page of kept rows without the rows after it ([#38](https://github.com/AntelopeJS/event-store-database/pull/38))
+- **rollups:** Store the days whose rows take up to 15 MB ([#39](https://github.com/AntelopeJS/event-store-database/pull/39))
+
+### 🩹 Fixes
+
+- Retry refused tables and find workspaces in fewer queries ([#33](https://github.com/AntelopeJS/event-store-database/pull/33))
+- Find reopened workspaces, the last date and every index ([#34](https://github.com/AntelopeJS/event-store-database/pull/34))
+- **rollups:** Keep every rollup that instances declare at the same time ([#41](https://github.com/AntelopeJS/event-store-database/pull/41))
+- **rollups:** Refuse no read and no purge for a deadlock over the stored days ([#42](https://github.com/AntelopeJS/event-store-database/pull/42))
+- Recover from a database lost before the start, and within the hour ([#43](https://github.com/AntelopeJS/event-store-database/pull/43))
+- Count events without a single value in one group ([#44](https://github.com/AntelopeJS/event-store-database/pull/44))
+- **deps:** Move to interface-database 0.5 ([#47](https://github.com/AntelopeJS/event-store-database/pull/47))
+
+### ✅ Tests
+
+- Read the calls of a member in any order of the files ([#45](https://github.com/AntelopeJS/event-store-database/pull/45))
+- Run both databases at once and cut the repeated cases ([#46](https://github.com/AntelopeJS/event-store-database/pull/46))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v0.1.3
 
 [compare changes](https://github.com/AntelopeJS/event-store-database/compare/v0.1.2...v0.1.3)
