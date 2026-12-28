@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
-import { Schema } from "@antelopejs/interface-database";
+import { Query, Schema } from "@antelopejs/interface-database";
 import {
   ApplyEventRetention,
   EventField,
@@ -14,7 +14,10 @@ import {
   WorkspaceEvent,
 } from "@antelopejs/interface-event-store";
 
+import { Bookkeeping } from "../bookkeeping";
+
 const MS_PER_MINUTE = 60_000;
+const MS_PER_HOUR = 60 * MS_PER_MINUTE;
 const MS_PER_DAY = 86_400_000;
 const TODAY = Math.floor(Date.now() / MS_PER_DAY) * MS_PER_DAY;
 
@@ -65,12 +68,12 @@ const visit = (days: number, page: string) => ({
   visitor: "ada",
 });
 
+const visitsBehindTheStore = (workspace: string) =>
+  Schema.list().get(VISITS)?.instance(workspace).table(VISITS);
+
 async function loseEventsBehindTheStore(workspace: string): Promise<void> {
-  await Schema.list()
-    .get(VISITS)
-    ?.instance(workspace)
-    .table(VISITS)
-    .filter((event) => event.key("page").eq(LOST))
+  await visitsBehindTheStore(workspace)
+    ?.filter((event) => event.key("page").eq(LOST))
     .delete()
     .run();
 }
@@ -203,4 +206,66 @@ describe("the stored counts of a rollup", () => {
       assert.ok(rows.includes(`30 ${figures}`), rows.join("\n"));
     });
   }
+});
+
+describe("the stored counts of the hours of today", () => {
+  const hourOf = (hour: number) => new Date(TODAY + hour * MS_PER_HOUR);
+  const visitAt = (hour: number) => ({ ...visit(0, "/a"), at: hourOf(hour) });
+  let workspace: string;
+
+  async function visitsByStart(): Promise<[start: number, visits: number][]> {
+    const rows = await GetEventRollup(PageDays, workspace).read();
+    return rows.map(({ start, visits }) => [start.getTime(), visits]);
+  }
+
+  beforeEach(async () => {
+    workspace = randomUUID();
+    mock.timers.enable({ apis: ["Date"], now: hourOf(12.5) });
+    await GetEventStream(Visit, workspace).append([1, 2, 4, 5].map(visitAt));
+    mock.timers.tick(10 * MS_PER_MINUTE);
+  });
+
+  afterEach(() => {
+    mock.timers.reset();
+    mock.restoreAll();
+  });
+
+  it("come from one count, not from one for each hour", async () => {
+    const counts = mock.method(Query.prototype, "cursor").mock;
+
+    assert.deepEqual(await visitsByStart(), [[TODAY, 4]]);
+    assert.equal(counts.callCount(), 1);
+  });
+
+  it("stay in the bucket of the day, not of their hour, once an event comes late", async () => {
+    await visitsByStart();
+    await GetEventStream(Visit, workspace).append([visitAt(2)]);
+
+    assert.deepEqual(await visitsByStart(), [[TODAY, 5]]);
+    mock.timers.tick(10 * MS_PER_MINUTE);
+    assert.deepEqual(await visitsByStart(), [[TODAY, 5]]);
+    assert.deepEqual(await visitsByStart(), [[TODAY, 5]]);
+  });
+
+  it("include the hours without events, which no later read counts again", async () => {
+    await visitsByStart();
+    await visitsBehindTheStore(workspace)
+      ?.insert({ _id: randomUUID(), ...visitAt(3) })
+      .run();
+
+    assert.deepEqual(await visitsByStart(), [[TODAY, 4]]);
+  });
+
+  it("are not added to a count of the missing hours around them", async () => {
+    await visitsByStart();
+    const notes = await Bookkeeping()();
+    await notes
+      .table("counted_spans")
+      .filter((span) => span.key("tenant").eq(workspace))
+      .filter((span) => span.key("start").ne(hourOf(2)))
+      .delete()
+      .run();
+
+    assert.deepEqual(await visitsByStart(), [[TODAY, 4]]);
+  });
 });
