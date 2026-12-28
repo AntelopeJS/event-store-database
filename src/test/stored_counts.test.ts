@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
-import { Query, Schema } from "@antelopejs/interface-database";
+import {
+  Query,
+  Schema,
+  type WriteEvent,
+  WriteObservers,
+} from "@antelopejs/interface-database";
 import {
   ApplyEventRetention,
   EventField,
@@ -267,5 +272,101 @@ describe("the stored counts of the hours of today", () => {
       .run();
 
     assert.deepEqual(await visitsByStart(), [[TODAY, 4]]);
+  });
+});
+
+describe("the inserts of the stored counts", () => {
+  const LONGEST_DAYS = 3660;
+  let workspace: string;
+  let inserts: (readonly string[])[];
+
+  const observe = ({ table, operation, ids }: WriteEvent) => {
+    if (table === "counted_spans" && operation === "upsert") {
+      inserts.push(ids ?? []);
+    }
+  };
+
+  async function visitsOf(page?: string): Promise<[string, number][]> {
+    const rows = await GetEventRollup(PageDays, workspace).read({
+      filter: page ? [{ field: "page", op: "eq", value: page }] : [],
+    });
+    return rows.map((row) => [
+      row.page ?? "",
+      (TODAY - row.start.getTime()) / MS_PER_DAY,
+    ]);
+  }
+
+  async function firstReadOf(visits: [string, number][]): Promise<void> {
+    await GetEventStream(Visit, workspace).append(
+      visits.map(([page, days]) => visit(days, page)),
+    );
+    mock.timers.tick(10 * MS_PER_MINUTE);
+    assert.deepEqual(await visitsOf(), visits);
+  }
+
+  beforeEach(() => {
+    workspace = randomUUID();
+    inserts = [];
+    mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    WriteObservers.register(observe);
+  });
+
+  afterEach(async function leaveNothingForTheCopySuites() {
+    WriteObservers.unregister(observe);
+    await GetEventStream(Visit, workspace).purge({
+      from: daysAgo(LONGEST_DAYS),
+    });
+    mock.timers.reset();
+  });
+
+  it("are few for a year, not some for every ten days", async () => {
+    await firstReadOf([
+      ["/a", 365],
+      ["/b", 1],
+    ]);
+
+    const { length } = inserts;
+    assert.ok(length > 0 && length <= 20, `${length} inserts`);
+  });
+
+  it("lock few rows at once, however long the range", async () => {
+    const lost: [string, number][] = [
+      [LOST, LONGEST_DAYS / 2],
+      [LOST, 1],
+    ];
+    await firstReadOf([["/a", LONGEST_DAYS], ...lost]);
+    const most = Math.max(...inserts.map(({ length }) => length));
+    assert.ok(most > 0 && most <= 100, `${most} rows in one insert`);
+    await loseEventsBehindTheStore(workspace);
+
+    assert.deepEqual(await visitsOf(), [["/a", LONGEST_DAYS], ...lost]);
+    assert.deepEqual(await visitsOf(LOST), lost);
+  });
+
+  it("hold no more text than a few long rows", async () => {
+    const country = "a".repeat(500_000);
+    await GetEventStream(Visit, workspace).append(
+      Array.from({ length: 10 }, (_, index) => ({
+        ...visit(10 - index, "/a"),
+        origin: { country, city: "Liège" },
+      })),
+    );
+    mock.timers.tick(10 * MS_PER_MINUTE);
+    await visitsOf();
+
+    const notes = await Bookkeeping()();
+    const stored = await notes
+      .table("counted_spans")
+      .filter((span) => span.key("tenant").eq(workspace))
+      .run();
+    const lengths = new Map(
+      stored.map((row) => [row._id, JSON.stringify(row).length]),
+    );
+    const longest = Math.max(
+      ...inserts.map((ids) =>
+        ids.reduce((sum, id) => sum + (lengths.get(id) ?? 0), 0),
+      ),
+    );
+    assert.ok(longest > country.length && longest < 4_500_000, `${longest}`);
   });
 });

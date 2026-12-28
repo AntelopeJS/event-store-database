@@ -23,7 +23,7 @@ import {
   FirstEventIn,
 } from "./event-source";
 import { GroupedRows, IsAlikeInQueries } from "./grouped-rows";
-import { ChunksOf, KeptRows } from "./kept-rows";
+import { KeptRows } from "./kept-rows";
 import { PlainOf, type PlainValue } from "./event-values";
 import { ParsedSpans } from "./parsed-spans";
 import {
@@ -34,7 +34,13 @@ import {
   RowsFrom,
 } from "./rollup-rows";
 import { SharedRuns } from "./shared-runs";
-import { BytesOf, CutInParts, GroupKey, PartsWith } from "./span-parts";
+import {
+  BatchesOf,
+  BytesOf,
+  CutInParts,
+  GroupKey,
+  PartsWith,
+} from "./span-parts";
 import {
   DAY,
   HOUR,
@@ -63,8 +69,6 @@ const KEPT_ROWS_BY_DAY: SpanKind = { origin: "kept_rows", lengthMs: DAY };
 
 const LONGEST_STORED_MS = 3660 * DAY;
 const LONGEST_ROWS_IN_BYTES = 15_000_000;
-const SPANS_PER_INSERT = 10;
-const PARTS_PER_INSERT = 100;
 const MOST_EVENTS_JOINED = 32_000;
 const NO_ROWS = "[]";
 
@@ -436,24 +440,11 @@ export class RollupReading {
       };
     });
     if (spans.length === 0) return;
-    for (const rows of this.insertsOf(spans, read)) {
-      const insert = this.spans.insert(rows, { conflict: "replace" });
+    for (const batch of BatchesOf(this.withParts(spans, read))) {
+      const insert = this.spans.insert(batch, { conflict: "replace" });
       if (await WasUndone(insert)) break;
     }
     await this.deleteReplaced(kind, [...read.keys()]);
-  }
-
-  private *insertsOf(
-    spans: readonly CountedSpan[],
-    read: RowsByStart,
-  ): Generator<(CountedSpan | SpanPart)[]> {
-    for (const chunk of ChunksOf(spans, SPANS_PER_INSERT)) {
-      yield chunk;
-      const parts = chunk.flatMap((span) =>
-        this.partsOf(span, read.get(span.start.getTime()) ?? []),
-      );
-      yield* ChunksOf(parts, PARTS_PER_INSERT);
-    }
   }
 
   private idOf(
@@ -469,6 +460,17 @@ export class RollupReading {
       start,
       ...part,
     );
+  }
+
+  /** Each span, then its parts. They are cut only once the span is taken. */
+  private *withParts(
+    spans: readonly CountedSpan[],
+    read: RowsByStart,
+  ): Generator<CountedSpan | SpanPart> {
+    for (const span of spans) {
+      yield span;
+      yield* this.partsOf(span, read.get(span.start.getTime()) ?? []);
+    }
   }
 
   private partsOf(
