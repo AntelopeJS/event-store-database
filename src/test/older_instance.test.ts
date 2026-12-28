@@ -19,6 +19,7 @@ const MS_PER_MINUTE = 60_000;
 const MS_PER_DAY = 86_400_000;
 const TODAY = Math.floor(Date.now() / MS_PER_DAY) * MS_PER_DAY;
 const NAME = "Ada Lovelace";
+const TRIES = 3;
 
 type Change = () => Promise<void>;
 
@@ -228,6 +229,49 @@ describe("a rollup that an older instance does not know", () => {
       assert.deepEqual(await userDays(newer), counted);
     });
   }
+});
+
+describe("the rollups that two instances declare at the same time", () => {
+  it("are both reached by a rewrite", async () => {
+    for (let tried = 0; tried < TRIES; tried += 1) {
+      const partition = {
+        stream: `calls_${randomUUID().slice(0, 8)}`,
+        tenantId: randomUUID(),
+      };
+      const instances = ["user_days", "caller_days"].map((rollup) => ({
+        rollup,
+        instance: instanceDeclaring(partition.stream, {
+          [rollup]: USER_DAYS.user_days,
+        }),
+      }));
+      const row = { start: daysAgo(40), groups: { userName: NAME } };
+      await Promise.all(
+        instances.map(({ rollup, instance }) =>
+          instance.writeKeptRows(partition, rollup, [
+            { ...row, figures: { calls: 7 } },
+          ]),
+        ),
+      );
+
+      await instances[0].instance.rewrite(
+        {
+          ...partition,
+          filter: [{ field: "userName", op: "eq", value: NAME }],
+        },
+        { userName: "nobody" },
+      );
+
+      const kept = await Promise.all(
+        instances.map(({ rollup, instance }) =>
+          instance.readKeptRows({ ...partition, rollup, filter: [] }, 10),
+        ),
+      );
+      assert.deepEqual(
+        kept.flat().map(({ groups }) => groups.userName),
+        ["nobody", "nobody"],
+      );
+    }
+  });
 });
 
 describe("the retention that an older instance applies", () => {

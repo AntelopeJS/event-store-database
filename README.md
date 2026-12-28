@@ -233,7 +233,7 @@ The purge also reads the kept rows of a stream to find its workspaces, which tak
 
 - **Keep the clocks of the instances within a minute of each other**, for example with NTP. Otherwise, a read could store the figures of an hour before its last events arrive.
 - **Back up `kept_rows` with your data.** It holds the figures whose events are gone, and nothing can compute them again. You can empty `counted_spans` at any time, and the next read counts again.
-- Retention, `purge`, `rewrite` and `restore` take turns on the rollups of a workspace. When an instance dies on its turn, the next one waits up to a minute.
+- Retention, `purge`, `rewrite` and `restore` take turns on the rollups of a workspace. Instances also take turns to store a new or changed declaration of a stream. When an instance dies on its turn, the next one waits up to a minute, so a start can take that much longer.
 - `rewrite` erases the old name from the stored figures before it resolves. If an instance dies while it reads the rollup during that rewrite, `counted_spans` can hold the old name until the next night. No read returns it.
 
 ## Take over an existing table

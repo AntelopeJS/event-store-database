@@ -57,6 +57,8 @@ describe("calls made in the request of a member", () => {
     });
 
     assert.deepEqual([...writes].sort(), [
+      "purges insert by nobody",
+      "purges update by nobody",
       "streams upsert by nobody",
       "visits delete by nobody",
       "visits insert by nobody",
