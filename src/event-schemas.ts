@@ -31,6 +31,7 @@ const EVENTS_SCHEMA = "event-store";
 const LONGEST_START_S = 90;
 const MS_PER_S = 1000;
 const REFUSED_FOR_MS = 60_000;
+const LONGEST_REFUSED_FOR_MS = 3_600_000;
 const INSTANCES_PER_QUERY = 50;
 
 function schemaIdOf({ storedIn }: EventStreamDefinition): string {
@@ -327,7 +328,7 @@ export class EventSchemas {
   /**
    * Adds the tables that the database module takes to a schema, and keeps out
    * the others: a refused table makes it refuse every table of the schema. So a
-   * refused one is tried again later, after twice as long each time.
+   * refused one is tried again later, after twice as long each time, up to an hour.
    */
   private async defineOneByOne(
     schemaId: string,
@@ -360,7 +361,9 @@ export class EventSchemas {
 
   private refuse(stream: EventStreamDefinition, cause: unknown): void {
     const last = this.refusals.get(stream);
-    const waitMs = last ? last.waitMs * 2 : REFUSED_FOR_MS;
+    const waitMs = last
+      ? Math.min(last.waitMs * 2, LONGEST_REFUSED_FOR_MS)
+      : REFUSED_FOR_MS;
     this.refusals.set(stream, {
       error: new Error(
         `Event stream ${stream.name}: the database refuses its table`,

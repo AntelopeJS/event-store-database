@@ -11,6 +11,7 @@ import {
 
 const SCHEMA = "refused-table";
 const MS_PER_MINUTE = 60_000;
+const MS_PER_HOUR = 60 * MS_PER_MINUTE;
 
 function streamNamed(name: string) {
   @RegisterEventStream(name, {
@@ -75,5 +76,21 @@ describe("a table whose definition failed", () => {
     await jobs.append([event]);
     assert.equal(await jobs.count(), 1);
     assert.equal(await neighbour.count(), 1);
+  });
+
+  it("is defined again within the hour, however long it failed", async () => {
+    mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    const event = { at: new Date(), name: "import" };
+    const jobs = streamNamed("long_refused_jobs");
+    loseConnectionsOver("long_refused_jobs");
+    for (let hours = 0; hours < 24; hours += 1) {
+      await assert.rejects(jobs.append([event]), /refuses its table/);
+      mock.timers.tick(MS_PER_HOUR);
+    }
+
+    mock.restoreAll();
+    await jobs.append([event]);
+
+    assert.equal(await jobs.count(), 1);
   });
 });
