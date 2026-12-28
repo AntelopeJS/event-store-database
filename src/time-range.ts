@@ -52,13 +52,16 @@ export function BoundsOf({ from, to }: TimeRange): { from: Date; to?: Date } {
     : { from: new Date(from) };
 }
 
-/** Joins the days that follow each other. */
-export function JoinedDays(days: readonly number[]): TimeRange[] {
+/** Joins the hours or the days that follow each other, given by their starts. */
+export function JoinedSpans(
+  starts: readonly number[],
+  length: number,
+): TimeRange[] {
   const ranges: TimeRange[] = [];
-  for (const day of days) {
+  for (const start of starts) {
     const last = ranges.at(-1);
-    if (last?.to === day) last.to = day + DAY;
-    else ranges.push({ from: day, to: day + DAY });
+    if (last?.to === start) last.to = start + length;
+    else ranges.push({ from: start, to: start + length });
   }
   return ranges;
 }
