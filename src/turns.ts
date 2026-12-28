@@ -7,7 +7,7 @@ import {
 
 import { Meanwhile } from "./meanwhile";
 
-/** What only one instance of the project does at a time: the nightly purge, or a change of the kept rows of a partition. */
+/** What only one instance of the project does at a time: the nightly purge, a change of the kept rows of a partition, or a change of the stored schema of a stream. */
 export interface Turn {
   _id: string;
   /** Changes with every write, so two instances cannot take the same turn. */

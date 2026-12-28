@@ -10,6 +10,8 @@ import {
 } from "@antelopejs/interface-event-store";
 
 import type { Notes } from "./bookkeeping";
+import { PartitionKey } from "./event-changes";
+import { InTurn } from "./turns";
 
 /** A declared stream that its stored events allow. */
 export interface AdmittedStream {
@@ -21,6 +23,13 @@ export interface AdmittedStream {
 interface DeclaredStream {
   definition: EventStreamDefinition;
   admission?: Promise<AdmittedStream>;
+}
+
+/** What is to be stored of a declaration, beside what is stored already. */
+interface Evolution {
+  stored: EventStreamSchema;
+  written: EventStreamSchema;
+  isWritten: boolean;
 }
 
 /** Writes the operand of a condition on a `date` field. */
@@ -131,24 +140,45 @@ export class EventStreams {
     );
   }
 
+  /**
+   * Instances can declare different rollups of a stream at the same time. So each
+   * one adds its own to what is stored on a turn, and none replaces the schema
+   * that another one has just written.
+   */
   private async admit(
     definition: EventStreamDefinition,
   ): Promise<AdmittedStream> {
-    const streams = (await this.open()).table("streams");
-    const known = await streams.get(definition.name).run();
+    const notes = await this.open();
+    const { stored, isWritten } = await this.evolve(notes, definition);
+    if (isWritten) return { definition, stored };
+    const turn = PartitionKey({ stream: definition.name }, "schema");
+    return InTurn(notes.table("purges"), turn, async (checkTurn) => {
+      const now = await this.evolve(notes, definition);
+      if (!now.isWritten) {
+        checkTurn();
+        await notes
+          .table("streams")
+          .insert(
+            { _id: definition.name, schema: now.written },
+            { conflict: "replace" },
+          )
+          .run();
+      }
+      return { definition, stored: now.stored };
+    });
+  }
+
+  private async evolve(
+    notes: Notes,
+    definition: EventStreamDefinition,
+  ): Promise<Evolution> {
+    const known = await notes.table("streams").get(definition.name).run();
     const stored = CheckStreamEvolution(
       known && withDates(known.schema, dateOf),
       definition,
     );
     const written = withDates(stored, isoTextOf);
-    if (!isDeepStrictEqual(known?.schema, written)) {
-      await streams
-        .insert(
-          { _id: definition.name, schema: written },
-          { conflict: "replace" },
-        )
-        .run();
-    }
-    return { definition, stored };
+    const isWritten = isDeepStrictEqual(known?.schema, written);
+    return { stored, written, isWritten };
   }
 }
