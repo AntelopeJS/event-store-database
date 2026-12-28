@@ -3,6 +3,7 @@ import { Schema } from "@antelopejs/interface-database";
 import { RegisterSchema } from "@antelopejs/interface-database-decorators";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
+import { useOwnDatabaseInterfaces } from "./own-interfaces";
 import {
   AUDIT_ROWS,
   NEIGHBOUR_ROWS,
@@ -50,6 +51,7 @@ async function writeShared(
  * this module starts, like an upgraded project, without any of these schemas.
  */
 async function writePreviousRelease(url: string): Promise<void> {
+  useOwnDatabaseInterfaces();
   const database = await testDatabase();
   await database.connect(url);
   const tenants = await registerTables("dms-tenant", [

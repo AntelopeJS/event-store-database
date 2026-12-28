@@ -6,6 +6,7 @@ import { Events } from "@antelopejs/interface-core/modules";
 import { construct, start, stop } from "../../index";
 import { auditStream } from "./audit-stream";
 import { listingOf, neighbourTables } from "./database";
+import { useOwnDatabaseInterfaces } from "./own-interfaces";
 import { AUDIT_ROWS, SHARED, WORKSPACES } from "./previous-rows";
 import { testDatabase } from "./test-database";
 
@@ -34,6 +35,7 @@ async function definesStream(): Promise<boolean> {
 }
 
 async function startInstance(url: string): Promise<StartedInstance> {
+  useOwnDatabaseInterfaces();
   const database = await testDatabase();
   await database.connect(url);
   const events = GetEventStream(auditStream(stream, schema), WORKSPACE);

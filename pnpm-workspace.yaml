@@ -3,3 +3,5 @@ minimumReleaseAgeExclude:
   - "@antelopejs/*"
 allowBuilds:
   lefthook: false
+overrides:
+  "@antelopejs/dms>@antelopejs/interface-database-catalog": "~0.2.0"
