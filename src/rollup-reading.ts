@@ -17,6 +17,7 @@ import {
 import {
   EachEventIn,
   type EventSource,
+  EventsIn,
   type FirstEvent,
   FirstEventIn,
 } from "./event-source";
@@ -26,7 +27,7 @@ import { PlainOf, type PlainValue } from "./event-values";
 import { ParsedSpans } from "./parsed-spans";
 import {
   type OneGroup,
-  type Rollup,
+  Rollup,
   type RollupRow,
   RowKey,
   RowsFrom,
@@ -36,7 +37,7 @@ import { CutInParts, GroupKey, PartsWith } from "./span-parts";
 import {
   DAY,
   HOUR,
-  JoinedDays,
+  JoinedSpans,
   Overlap,
   StartOf,
   StartsIn,
@@ -63,6 +64,7 @@ const LONGEST_STORED_MS = 3660 * DAY;
 const LONGEST_ROWS = 4_000_000;
 const SPANS_PER_INSERT = 10;
 const PARTS_PER_INSERT = 100;
+const MOST_EVENTS_JOINED = 32_000;
 const NO_ROWS = "[]";
 
 interface AskedRows {
@@ -140,10 +142,10 @@ export class RollupReading {
     return [
       ...(await count({ from, to: Math.min(to, oldest) })),
       ...(await this.storedOrRead(EVENTS_BY_DAY, ended, stateOf, (days) =>
-        this.readDays(days, count),
+        this.readSpans(days, DAY, count),
       )),
       ...(await this.storedOrRead(EVENTS_BY_HOUR, hours, stateOf, (starts) =>
-        this.countHours(starts, count),
+        this.countHours(starts, first),
       )),
       ...(await this.countRunningHour(
         { from: Math.max(from, thisHour), to },
@@ -200,7 +202,7 @@ export class RollupReading {
         this.only,
       )),
       ...(await this.storedOrRead(KEPT_ROWS_BY_DAY, ended, stateOf, (days) =>
-        this.readDays(days, (range) => this.kept.rowsIn(range)),
+        this.readSpans(days, DAY, (range) => this.kept.rowsIn(range)),
       )),
       ...(await this.kept.rowsIn(
         { from: Math.max(from, today), to },
@@ -213,38 +215,70 @@ export class RollupReading {
     range: TimeRange,
     first: FirstEvent,
     source = this.source,
+    rollup = this.rollup,
   ): Promise<RollupRow[]> {
-    const grouped = await GroupedRows(source, range, this.rollup, first);
+    const grouped = await GroupedRows(source, range, rollup, first);
     if (grouped) return [...grouped];
-    const rows = this.rollup.gathered();
-    await EachEventIn(source, range, this.rollup.columns, (event) => {
-      rows.add(this.rollup.rowOf(event));
+    const rows = rollup.gathered();
+    await EachEventIn(source, range, rollup.columns, (event) => {
+      rows.add(rollup.rowOf(event));
     });
     return [...rows];
   }
 
-  private async readDays(
-    days: readonly number[],
+  private async readSpans(
+    starts: readonly number[],
+    length: number,
     read: (range: TimeRange) => Promise<RollupRow[]>,
   ): Promise<RowsByStart> {
-    const spans: RowsByStart = new Map(days.map((day) => [day, []]));
-    for (const range of JoinedDays(days)) {
+    const spans: RowsByStart = new Map(starts.map((start) => [start, []]));
+    for (const range of JoinedSpans(starts, length)) {
       for (const row of await read(range)) {
-        spans.get(StartOf(row.start, DAY))?.push(row);
+        spans.get(StartOf(row.start, length))?.push(row);
       }
     }
     return spans;
   }
 
+  /** Counts by the hour, whatever the buckets of the rollup, so each row tells its hour. */
   private async countHours(
     hours: readonly number[],
-    count: (range: TimeRange) => Promise<RollupRow[]>,
+    first: FirstEvent,
   ): Promise<RowsByStart> {
-    const spans: RowsByStart = new Map();
-    for (const from of hours) {
-      spans.set(from, await count({ from, to: from + HOUR }));
-    }
-    return spans;
+    const { name, schema } = this.rollup;
+    const hourly = new Rollup(this.source.definition, name, {
+      ...schema,
+      everyMs: HOUR,
+    });
+    const spans = await this.readSpans(hours, HOUR, async (joined) => {
+      const rows: RollupRow[][] = [];
+      for (const range of await this.rangesToCount(joined)) {
+        rows.push(await this.count(range, first, this.source, hourly));
+      }
+      return rows.flat();
+    });
+    const inBuckets = (row: RollupRow) => ({
+      ...row,
+      start: StartOf(row.start, schema.everyMs),
+    });
+    return new Map(
+      [...spans].map(([hour, rows]) => [hour, rows.map(inBuckets)]),
+    );
+  }
+
+  /**
+   * Joined hours together, or one by one when they hold many events: the parts of
+   * a range are alike in length, so one of them would hold a whole burst.
+   */
+  private async rangesToCount(joined: TimeRange): Promise<TimeRange[]> {
+    const hours = StartsIn(joined, HOUR);
+    if (hours.length === 1) return [joined];
+    const events = await EventsIn(this.source, joined)
+      .slice(0, MOST_EVENTS_JOINED)
+      .count()
+      .run();
+    if (events < MOST_EVENTS_JOINED) return [joined];
+    return hours.map((from) => ({ from, to: from + HOUR }));
   }
 
   private async storedOrRead(
