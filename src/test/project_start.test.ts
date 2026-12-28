@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { AUDIT_ROWS } from "./helpers/previous-rows";
 import type { StartedInstance } from "./helpers/started-instance";
+import { TEST_DATABASE } from "./helpers/test-database";
 import type { IndexAnswer, UnreadyStart } from "./helpers/unready-start";
 
 const NEW_INDEXES = ["table_at", "recordId_at", "action_at"];
@@ -74,4 +75,12 @@ describe("the start of a project whose database cannot tell that the indexes are
       assert.equal(counted, AUDIT_ROWS.length);
     });
   }
+});
+
+describe("the start of a project that has just lost its database", () => {
+  it("leaves streams that work once the database is back", async function () {
+    if (TEST_DATABASE !== "postgres") this.skip();
+
+    assert.equal(await answerOf<number>("lost-connection"), AUDIT_ROWS.length);
+  });
 });

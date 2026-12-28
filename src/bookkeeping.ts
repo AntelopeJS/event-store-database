@@ -117,8 +117,8 @@ export type Notes = SchemaInstance<BookkeepingTables>;
 
 const BOOKKEEPING_SCHEMA = "event-store-database";
 
-export function Bookkeeping(): () => Promise<Notes> {
-  const schema = new Schema<BookkeepingTables>(BOOKKEEPING_SCHEMA, {
+function defineNotes(): Schema<BookkeepingTables> {
+  return new Schema<BookkeepingTables>(BOOKKEEPING_SCHEMA, {
     streams: { fields: { schema: "any" }, indexes: {} },
     purges: {
       fields: { revision: "string", heldUntil: "date", doneNight: "string" },
@@ -168,17 +168,29 @@ export function Bookkeeping(): () => Promise<Notes> {
       indexes: {},
     },
   });
-  let created: Promise<string> | undefined;
+}
+
+async function notesIn(schema: Schema<BookkeepingTables>): Promise<Notes> {
+  await schema.createInstance().run();
+  return schema.instance();
+}
+
+/**
+ * Defines the tables of the notes, and answers what opens them. After a failure,
+ * the next call defines them again: a database module can refuse for good a
+ * schema that it once failed to define.
+ */
+export function Bookkeeping(): () => Promise<Notes> {
+  let schema: Schema<BookkeepingTables> | undefined = defineNotes();
+  let notes: Promise<Notes> | undefined;
   return async () => {
-    created ??= schema
-      .createInstance()
-      .run()
-      .catch((error: unknown) => {
-        created = undefined;
-        throw error;
-      });
-    await created;
-    return schema.instance();
+    schema ??= defineNotes();
+    notes ??= notesIn(schema).catch((error: unknown) => {
+      schema = undefined;
+      notes = undefined;
+      throw error;
+    });
+    return notes;
   };
 }
 

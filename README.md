@@ -250,7 +250,7 @@ Taking a table over moves no row. It changes the indexes, because `@antelopejs/p
 
 While another module still declares the table, that declaration wins. This module then reads and writes the table and changes none of its columns or indexes.
 
-If a field has another type than its column, PostgreSQL refuses the table. Every call on that stream rejects, and the other tables of the schema keep working. After a minute, the next call on a stream of that schema tries the table again, and each later try waits twice as long. So the stream recovers without a restart once the cause is gone. During a try, calls on the other tables of the schema can reject too. MongoDB has no column types, so reads return the values as they are stored.
+If a field has another type than its column, PostgreSQL refuses the table. Every call on that stream rejects, and the other tables of the schema keep working. After a minute, the next call on a stream of that schema tries the table again, and each later try waits twice as long, up to an hour. So the stream recovers without a restart once the cause is gone. During a try, calls on the other tables of the schema can reject too. MongoDB has no column types, so reads return the values as they are stored.
 
 ## Retention
 
