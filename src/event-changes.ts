@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { ValueProxy } from "@antelopejs/interface-database";
 import type { EventPartition } from "@antelopejs/interface-event-store";
 
 import { EARLIEST } from "./conditions";
@@ -8,6 +9,7 @@ import {
   NotesIn,
   type RowOrigin,
 } from "./bookkeeping";
+import { ChunksOf } from "./kept-rows";
 import { Meanwhile } from "./meanwhile";
 import { DAY, HOUR, RangeOf, StartOf, type TimeRange } from "./time-range";
 
@@ -24,6 +26,7 @@ const WRITTEN_AGAIN_AFTER_MS = 2.5 * MINUTE;
 const CHECKED_EVERY_MS = MINUTE;
 const EPOCH = "epoch";
 const SWEPT_FOR_DAYS = 7;
+const BASES_PER_DELETE = 500;
 
 type ChangedPart = Pick<EventChange, "_id" | "day" | "origin">;
 
@@ -178,10 +181,19 @@ export class EventChanges {
     const days = new Set(found.map(({ start }) => dayOf(start)));
     const stateOf = await this.statesOf(partition, origin, [...days]);
     const stale = found.flatMap(({ _id, start, basis }) =>
-      basis === stateOf(dayOf(start)).basis ? [] : _id,
+      basis === stateOf(dayOf(start)).basis ? [] : { _id, basis },
     );
-    if (stale.length === 0) return;
-    await NotesIn(spans.getAll(stale), partition, range).delete().run();
+    const bases = new Set(stale.map(({ basis }) => basis));
+    for (const some of ChunksOf([...bases], BASES_PER_DELETE)) {
+      const outdated = new Set(some);
+      const ids = stale.flatMap(({ _id, basis }) =>
+        outdated.has(basis) ? _id : [],
+      );
+      await NotesIn(spans.getAll(ids), partition, range)
+        .filter((span) => ValueProxy.constant(some).includes(span.key("basis")))
+        .delete()
+        .run();
+    }
   }
 
   /** Deletes what older changes leave behind. Call it once a night. */
