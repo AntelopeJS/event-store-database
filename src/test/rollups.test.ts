@@ -10,6 +10,7 @@ import { ApplyEventRetention } from "@antelopejs/interface-event-store";
 
 import { Bookkeeping } from "../bookkeeping";
 import { NightlyPurge } from "../nightly-purge";
+import { givenDuring } from "./helpers/given-rows";
 import { DIED_ON_WRITE, memberDaysOf, signInsOf } from "./helpers/sign-ins";
 
 const MS_PER_MINUTE = 60_000;
@@ -150,6 +151,71 @@ describe("figures kept from one read to the next", () => {
     assert.deepEqual(await notesOn(workspace, "event_changes"), []);
     const after = await memberDaysOf(workspace);
     assert.equal(after.at(-1), `${day} ada: 2, 60`);
+  });
+});
+
+describe("figures that an instance holds in memory", () => {
+  let workspace: string;
+  let at: Date;
+  let held: string[];
+  let replaced: string[];
+
+  beforeEach(async () => {
+    workspace = randomUUID();
+    mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    at = new Date();
+    const day = at.toISOString().slice(0, 10);
+    held = [`${day} ada: 1, 50`, `${day} bob: 1, null`];
+    replaced = [`${day} ada: 2, 60`, `${day} bob: 1, null`];
+    await signInsOf(workspace).append([
+      { at, member: "ada", ms: 50 },
+      { at, member: "bob" },
+    ]);
+    mock.timers.tick(2 * MS_PER_DAY);
+    await memberDaysOf(workspace);
+    assert.deepEqual(await memberDaysOf(workspace), held);
+  });
+
+  afterEach(() => {
+    mock.timers.reset();
+    mock.restoreAll();
+  });
+
+  async function replaceThem(): Promise<void> {
+    await signInsOf(workspace).append([{ at, member: "ada", ms: 70 }]);
+    assert.deepEqual(await readOnceChangesAreOver(workspace), replaced);
+  }
+
+  it("are not downloaded again", async () => {
+    const given = await givenDuring(async () => {
+      assert.deepEqual(await memberDaysOf(workspace), held);
+    });
+    assert.ok(!given.includes("bob"), given);
+  });
+
+  it("give way to those that an earlier release stores under the same `part`", async () => {
+    const spans = (await Bookkeeping()()).table("counted_spans");
+    const ofWorkspace = spans.filter((span) =>
+      span.key("tenant").eq(workspace),
+    );
+    const before = await ofWorkspace.run();
+    await replaceThem();
+    for (const { _id, part } of before) {
+      await spans.get(_id).update({ part }).run();
+    }
+
+    assert.deepEqual(await memberDaysOf(workspace), replaced);
+  });
+
+  it("never come back once the nightly purge forgets the change that replaced them", async () => {
+    await replaceThem();
+    mock.timers.tick(3 * MS_PER_DAY);
+    await applyNightly();
+
+    assert.deepEqual(await notesOn(workspace, "event_changes"), []);
+    for (let read = 0; read < 3; read++) {
+      assert.deepEqual(await memberDaysOf(workspace), replaced);
+    }
   });
 });
 

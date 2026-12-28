@@ -51,6 +51,14 @@ interface RowsOfSpan extends NoteOfRollup {
 export interface CountedSpan extends RowsOfSpan {
   /** The length of an hour or of a day. */
   lengthMs: number;
+  /**
+   * Another random value each time the rows are stored. It takes the signature, the
+   * basis and this value to name the rows: a basis comes back with other rows once
+   * the night forgets a change, and release 0.1.2, which does not know the column,
+   * leaves this value as it is when it replaces the rows on PostgreSQL. Rows of an
+   * earlier release can have no value, and only their JSON tells them apart.
+   */
+  part?: string;
   /** The rows, as JSON. */
   rows: string;
 }
@@ -64,7 +72,7 @@ export interface CountedSpan extends RowsOfSpan {
 export interface SpanPart extends RowsOfSpan {
   /** The length of the span. */
   partOfMs: number;
-  /** Which part it is, and of how many. */
+  /** Which part it is, and of how many. A span has a random value here instead. */
   part: string;
   /**
    * The rows of each value, as JSON, by the JSON of the value. A list of one:

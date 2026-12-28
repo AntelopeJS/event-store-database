@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Selection } from "@antelopejs/interface-database";
 
 import {
@@ -45,6 +46,8 @@ import {
 
 type RowsByStart = Map<number, RollupRow[]>;
 type SpanKind = Pick<CountedSpan, "origin" | "lengthMs">;
+type StoredIn = (notes: Selection<StoredRows>) => Selection<StoredRows>;
+type StillHolds = (span: Pick<StoredRows, "start" | "basis">) => boolean;
 
 /** Stored rows that are not read back from their JSON yet. */
 interface FoundRows {
@@ -308,34 +311,65 @@ export class RollupReading {
     range: TimeRange,
     stateOf: StateOfDay,
   ): Promise<ReadonlyMap<number, readonly RollupRow[]>> {
-    const stored = NotesIn(
-      this.spans,
-      this.source.partition,
-      range,
-      this.rollup.name,
-    ).filter((span) =>
-      span
-        .key("origin")
-        .eq(kind.origin)
-        .and(span.key("signature").eq(this.rollup.signature)),
-    );
+    const storedIn: StoredIn = (notes) =>
+      NotesIn(notes, this.source.partition, range, this.rollup.name).filter(
+        (span) =>
+          span
+            .key("origin")
+            .eq(kind.origin)
+            .and(span.key("signature").eq(this.rollup.signature)),
+      );
+    const stillHolds: StillHolds = ({ start, basis }) =>
+      basis === stateOf(StartOf(start.getTime(), DAY)).basis;
     const found = this.only
-      ? await this.partsOfValue(stored, kind, PlainOf(this.only.value))
-      : (
-          await stored
-            .filter((span) => span.key("lengthMs").eq(kind.lengthMs))
-            .run()
-        ).map((span) => ({
-          ...span,
-          read: () => this.shared.parsed.rowsOf(span),
-        }));
+      ? await this.partsOfValue(
+          storedIn(this.spans),
+          kind,
+          PlainOf(this.only.value),
+        )
+      : await this.wholeSpans(
+          (notes) =>
+            storedIn(notes).filter((span) =>
+              span.key("lengthMs").eq(kind.lengthMs),
+            ),
+          StartsIn(range, kind.lengthMs).map((start) => this.idOf(kind, start)),
+          stillHolds,
+        );
     const known = new Map<number, readonly RollupRow[]>();
-    for (const { start, basis, read } of found) {
-      if (basis !== stateOf(StartOf(start.getTime(), DAY)).basis) continue;
+    for (const { start, read } of found.filter(stillHolds)) {
       const rows = read();
       if (rows) known.set(start.getTime(), rows);
     }
     return known;
+  }
+
+  /** Downloads the rows of the spans that the instance does not hold already. */
+  private async wholeSpans(
+    storedIn: StoredIn,
+    ids: readonly string[],
+    stillHolds: StillHolds,
+  ): Promise<FoundRows[]> {
+    const { parsed } = this.shared;
+    const download = async (notes: Selection<StoredRows>) =>
+      (await storedIn(notes).run()).map((span) => ({
+        ...span,
+        read: () => parsed.rowsOf(span),
+      }));
+    if (!parsed.holdsVersionOfAny(ids)) return download(this.spans);
+
+    const listed = await storedIn(this.spans)
+      .pluck("_id", "start", "basis", "part")
+      .run();
+    const held: FoundRows[] = [];
+    const missing: string[] = [];
+    for (const span of listed.filter(stillHolds)) {
+      const { signature } = this.rollup;
+      const rows = parsed.heldRowsOf({ ...span, signature });
+      if (rows) held.push({ ...span, read: () => rows });
+      else missing.push(span._id);
+    }
+    if (missing.length === 0) return held;
+    return [...held, ...(await download(this.spans.getAll(missing)))];
   }
 
   /** Reads of each part that can hold a value only the rows of that value. */
@@ -390,6 +424,7 @@ export class RollupReading {
         ...kind,
         signature: this.rollup.signature,
         basis,
+        part: randomUUID(),
         rows: text,
       };
     });
