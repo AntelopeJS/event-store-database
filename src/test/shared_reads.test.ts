@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { Query } from "@antelopejs/interface-database";
+import { Query, Schema, Selection } from "@antelopejs/interface-database";
 import {
   EventField,
   Filterable,
@@ -14,12 +14,16 @@ import {
   WorkspaceEvent,
 } from "@antelopejs/interface-event-store";
 
+import { Bookkeeping } from "../bookkeeping";
+
 const READS = 11;
+const VISITS = "shared_visits";
+const MS_PER_DAY = 86_400_000;
 const NOW = new Date("2026-03-10T12:30:00.000Z");
 const TODAY = new Date("2026-03-10T00:00:00.000Z");
 const YESTERDAY = new Date("2026-03-09T00:00:00.000Z");
 
-@RegisterEventStream("shared_visits", { retention: "forever" })
+@RegisterEventStream(VISITS, { retention: "forever" })
 class Visit extends WorkspaceEvent {
   @TimeField() declare at: Date;
   @Filterable() @EventField("string") declare member: string;
@@ -87,6 +91,40 @@ function holdFirstCountOnceRead(end: () => void = () => undefined) {
     { times: 1 },
   );
   return { counted: counted.opened, release: released.open };
+}
+
+function holdFirstDelete() {
+  const listed = gate();
+  const released = gate();
+  mock.method(
+    Selection.prototype,
+    "delete",
+    function held(this: Selection<unknown>) {
+      const deletion = this.delete();
+      mock.method(
+        deletion,
+        "run",
+        async () => {
+          listed.open();
+          await released.opened;
+          return deletion.run();
+        },
+        { times: 1 },
+      );
+      return deletion;
+    },
+    { times: 1 },
+  );
+  return { listed: listed.opened, release: released.open };
+}
+
+async function addVisitBehindTheStore(workspace: string): Promise<void> {
+  await Schema.list()
+    .get("event-store")
+    ?.instance(workspace)
+    .table(VISITS)
+    .insert({ _id: randomUUID(), at: YESTERDAY, member: "ada", page: "/a" })
+    .run();
 }
 
 describe("reads of a rollup that start together", () => {
@@ -236,7 +274,7 @@ describe("reads of different ranges of a rollup that start together", () => {
     const counts = mock.method(Query.prototype, "cursor").mock;
     const from = Array.from(
       { length: READS },
-      (_, days) => new Date(TODAY.getTime() - days * 86_400_000),
+      (_, days) => new Date(TODAY.getTime() - days * MS_PER_DAY),
     );
 
     const answers = await Promise.all(
@@ -249,5 +287,99 @@ describe("reads of different ranges of a rollup that start together", () => {
       "2026-03-10 ada 1",
     ]);
     assert.ok(counts.callCount() < READS, `${counts.callCount()} counts`);
+  });
+});
+
+describe("the days that a read stores while another deletes the outdated ones", () => {
+  let workspace: string;
+
+  beforeEach(async () => {
+    mock.timers.enable({ apis: ["Date"], now: NOW });
+    workspace = await workspaceOf("ada");
+    mock.timers.tick(10 * 60_000);
+  });
+
+  afterEach(() => {
+    mock.timers.reset();
+    mock.restoreAll();
+  });
+
+  it("stay when the other one reads another rollup", async () => {
+    await membersOf(workspace);
+    await pagesOf(workspace);
+    await GetEventStream(Visit, workspace).append([
+      { at: YESTERDAY, member: "ada", page: "/a" },
+    ]);
+    mock.timers.tick(10 * 60_000);
+    const { listed, release } = holdFirstDelete();
+    const other = membersOf(workspace);
+    await listed;
+
+    const pages = await pagesOf(workspace);
+    release();
+    await other;
+    await addVisitBehindTheStore(workspace);
+
+    assert.deepEqual(pages, [
+      "2026-03-09 /a 2",
+      "2026-03-09 /b 1",
+      "2026-03-10 /a 1",
+    ]);
+    assert.deepEqual(await pagesOf(workspace), pages);
+  });
+
+  it("stay when the other one counted the same rollup before a purge", async () => {
+    const { counted, release: store } = holdFirstCountOnceRead();
+    const other = membersOf(workspace, { to: TODAY });
+    await counted;
+    await GetEventStream(Visit, workspace).purge({ to: new Date(0) });
+    const { listed, release } = holdFirstDelete();
+    store();
+    await listed;
+
+    const range = { from: YESTERDAY, to: TODAY };
+    const members = await membersOf(workspace, range);
+    release();
+    await other;
+    await addVisitBehindTheStore(workspace);
+
+    assert.deepEqual(members, ["2026-03-09 ada 2"]);
+    assert.deepEqual(await membersOf(workspace, range), members);
+  });
+});
+
+describe("the outdated days of a rollup", () => {
+  beforeEach(() => {
+    mock.timers.enable({ apis: ["Date"], now: NOW });
+  });
+
+  afterEach(() => {
+    mock.timers.reset();
+  });
+
+  it("go once another rollup is read, however many changes they were counted after", async () => {
+    const workspace = randomUUID();
+    const visits = GetEventStream(Visit, workspace);
+    const onEachDay = Array.from({ length: 501 }, (_, days) => ({
+      at: new Date(YESTERDAY.getTime() - days * MS_PER_DAY),
+      member: "ada",
+      page: "/a",
+    }));
+    await visits.append(onEachDay);
+    mock.timers.tick(10 * 60_000);
+    await pagesOf(workspace);
+    const notes = await Bookkeeping()();
+    const daysOfPages = notes
+      .table("counted_spans")
+      .filter((span) => span.key("tenant").eq(workspace))
+      .filter((span) => span.key("rollup").eq("page_days"))
+      .filter((span) => span.key("start").lt(TODAY));
+    assert.ok((await daysOfPages.count().run()) >= onEachDay.length);
+
+    await visits.append(onEachDay);
+    mock.timers.tick(10 * 60_000);
+    await membersOf(workspace);
+
+    assert.equal(await daysOfPages.count().run(), 0);
   });
 });
