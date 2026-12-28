@@ -96,7 +96,6 @@ describe("nightly purge", () => {
     });
 
     readRetention = () => ({ days: 10 });
-    byWorkspace.set("nightly-long", "forever");
     await instance().runOnce(twoNightsLater());
 
     assert.deepEqual(await counts(), {

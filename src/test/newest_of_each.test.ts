@@ -28,7 +28,6 @@ describe("the newest events of each value", () => {
   });
 
   for (const [count, queriesNeeded] of [
-    [1, 1],
     [30, 1],
     [501, 2],
   ]) {

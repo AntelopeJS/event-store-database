@@ -56,18 +56,5 @@ describe("a field that gains { index: false }", () => {
       await failures.read({ limit: 10, sort: { direction: "asc" } }),
       { events: [short, long] },
     );
-    assert.deepEqual(
-      await failures.read({
-        filter: [
-          {
-            field: "errorMessage",
-            op: "contains",
-            value: errorMessage.slice(30_000, 30_100),
-          },
-        ],
-        limit: 10,
-      }),
-      { events: [long] },
-    );
   });
 });

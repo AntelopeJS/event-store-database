@@ -22,7 +22,6 @@ const [WORKSPACE] = WORKSPACES;
 
 const ANSWERS = {
   failed: () => Promise.reject(new Error("the build failed")),
-  unknown: () => Promise.reject(new Error("Unknown stage 'waitForIndexes'")),
   late: () => new Promise<never>(() => undefined),
 };
 

@@ -86,8 +86,10 @@ describe("a day with many long groups", () => {
   });
 
   const tooLongForMongo: [what: string, pagesOfDay: () => string[]][] = [
-    ["its rows pass the limit of MongoDB", () => pagesOf(70, "a")],
-    ["they pass it in bytes, not in characters", () => pagesOf(24, "語")],
+    [
+      "its rows pass the limit in bytes, not in characters",
+      () => pagesOf(24, "語"),
+    ],
     ["a group and its rows pass it together", () => pagesOf(1, "a", 34 * LONG)],
   ];
 

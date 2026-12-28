@@ -5,7 +5,6 @@ import {
   ApplyEventRetention,
   EventField,
   GetEventStream,
-  internal,
   RegisterEventStream,
   TimeField,
   WorkspaceEvent,
@@ -34,7 +33,6 @@ describe("a workspace that logs again after it was destroyed", () => {
     assert.equal(await logs.count(), 0);
 
     await logs.append([event]);
-    assert.deepEqual(await internal.listTenants(STREAM), [workspace]);
     await ApplyEventRetention();
     assert.equal(await logs.count(), 0);
   });

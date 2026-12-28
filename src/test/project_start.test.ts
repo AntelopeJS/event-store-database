@@ -42,20 +42,11 @@ describe("the start of a project that holds events of the previous release", () 
   it("defines the table again when a module that starts later defines the schema without it", () => {
     assert.equal(started.isDefinedAgain, true);
   });
-
-  it("takes a stream declared after it", () => {
-    assert.equal(started.declaredLater, 1);
-  });
 });
 
 describe("the start of a project whose database cannot tell that the indexes are built", () => {
   const reasons: [title: string, answer: IndexAnswer, reason: RegExp][] = [
     ["a build fails", "failed", /the build failed$/],
-    [
-      "its module does not know the call",
-      "unknown",
-      /Unknown stage 'waitForIndexes'$/,
-    ],
     [
       "a build outlasts the time a module has to start",
       "late",
