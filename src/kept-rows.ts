@@ -87,20 +87,30 @@ export class KeptRows {
     return rows.filter((row) => isSelected(this.rollup.unnamed(row)));
   }
 
-  /** The first rows of a selection. Those that share a bucket and groups come merged. */
+  /**
+   * The first rows of a selection. Those that share a bucket and groups come
+   * merged. One query gives a bucket whole, so a write meanwhile never splits it.
+   */
   async page(
     selection: EventRollupSelection,
     limit: number,
   ): Promise<KeptRollupRow[]> {
     const isSelected = this.rollup.selector(selection);
     const page = this.rollup.gathered();
-    let bucket: number | undefined;
-    const rows = this.in(RangeOf(selection)).orderBy("start", "asc");
-    for await (const kept of rows.cursor()) {
-      const row = this.rollup.unnamed(kept);
-      if (row.start !== bucket && page.size >= limit) break;
-      bucket = row.start;
-      if (isSelected(row)) page.add(row);
+    const range = RangeOf(selection);
+    let count = limit + 1;
+    while (page.size < limit && range.from < range.to) {
+      const rows = await this.in(range)
+        .orderBy("start", "asc")
+        .slice(0, count)
+        .run();
+      const cutBucket = rows.at(count - 1)?.start.getTime() ?? range.to;
+      const sizeBefore = page.size;
+      for (const row of rows.map((kept) => this.rollup.unnamed(kept))) {
+        if (row.start < cutBucket && isSelected(row)) page.add(row);
+      }
+      range.from = cutBucket;
+      if (page.size - sizeBefore < count / 2) count *= 2;
     }
     return [...page].slice(0, limit).map((row) => this.rollup.dated(row));
   }
