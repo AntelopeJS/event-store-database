@@ -8,8 +8,15 @@ import type {
   EventStreamSchema,
 } from "@antelopejs/interface-event-store";
 
-import { HoldsJson, IsNumberAt, type RowProxy, ValueAt } from "./conditions";
+import {
+  HoldsJson,
+  IsNumberAt,
+  IsScalarAt,
+  type RowProxy,
+  ValueAt,
+} from "./conditions";
 import type { EventRow } from "./event-table";
+import { IsContainer } from "./stored-event";
 
 type EpochOrScalar = EventScalar | null;
 
@@ -163,17 +170,15 @@ async function compute(
 }
 
 /**
- * Computes one row per group. Without groups, there is always one row.
- *
  * MongoDB ranks a text or a boolean above every number, so a `max` over a path
  * that holds both may answer one. That `max` is then computed again over the
  * numbers alone. `min` needs no second query: a number comes first.
  */
-export async function AggregateEvents(
+async function computeNumbers(
   selected: Selection<EventRow>,
   schema: EventStreamSchema,
   request: EventAggregateRequest,
-): Promise<EventAggregateRow[]> {
+): Promise<ComputedGroup[]> {
   const { groups, measures } = request;
   const computed = await compute(selected, schema, request);
   for (const [index, measure] of measures.entries()) {
@@ -200,6 +205,54 @@ export async function AggregateEvents(
       figures[index] = largest.get(JSON.stringify(group)) ?? null;
     }
   }
+  return computed;
+}
+
+/**
+ * Puts the events whose path holds a list or an object in the group of `null`,
+ * as a rollup does. The database gives each list a group of its own, so the
+ * events without a single value are then computed again together.
+ */
+async function computeScalars(
+  selected: Selection<EventRow>,
+  schema: EventStreamSchema,
+  request: EventAggregateRequest,
+): Promise<ComputedGroup[]> {
+  let computed = await computeNumbers(selected, schema, request);
+  for (const [index, group] of request.groups.entries()) {
+    if (
+      !("path" in group) ||
+      !computed.some(({ group: values }) => IsContainer(values[index]))
+    ) {
+      continue;
+    }
+    const withoutValue = await computeScalars(
+      selected.filter((row) => IsScalarAt(row, group.path).not()),
+      schema,
+      { ...request, groups: request.groups.filter((other) => other !== group) },
+    );
+    computed = [
+      ...computed.filter(
+        ({ group: values }) =>
+          !isEmpty(values[index]) && !IsContainer(values[index]),
+      ),
+      ...withoutValue.map(({ group: values, figures }) => ({
+        group: [...values.slice(0, index), null, ...values.slice(index)],
+        figures,
+      })),
+    ];
+  }
+  return computed;
+}
+
+/** Computes one row per group. Without groups, there is always one row. */
+export async function AggregateEvents(
+  selected: Selection<EventRow>,
+  schema: EventStreamSchema,
+  request: EventAggregateRequest,
+): Promise<EventAggregateRow[]> {
+  const { groups, measures } = request;
+  const computed = await computeScalars(selected, schema, request);
   if (groups.length === 0 && computed.length === 0) {
     computed.push({ group: [], figures: [] });
   }
