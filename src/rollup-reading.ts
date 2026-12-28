@@ -33,7 +33,7 @@ import {
   RowsFrom,
 } from "./rollup-rows";
 import { SharedRuns } from "./shared-runs";
-import { CutInParts, GroupKey, PartsWith } from "./span-parts";
+import { BytesOf, CutInParts, GroupKey, PartsWith } from "./span-parts";
 import {
   DAY,
   HOUR,
@@ -61,7 +61,7 @@ const EVENTS_BY_HOUR: SpanKind = { origin: "events", lengthMs: HOUR };
 const KEPT_ROWS_BY_DAY: SpanKind = { origin: "kept_rows", lengthMs: DAY };
 
 const LONGEST_STORED_MS = 3660 * DAY;
-const LONGEST_ROWS = 4_000_000;
+const LONGEST_ROWS_IN_BYTES = 15_000_000;
 const SPANS_PER_INSERT = 10;
 const PARTS_PER_INSERT = 100;
 const MOST_EVENTS_JOINED = 32_000;
@@ -414,7 +414,9 @@ export class RollupReading {
     const spans = [...read].flatMap<CountedSpan>(([start, rows]) => {
       const { basis, isSettled } = stateOf(StartOf(start, DAY));
       const text = JSON.stringify(rows);
-      if (!isSettled || text.length > LONGEST_ROWS) return [];
+      if (!isSettled || Buffer.byteLength(text) > LONGEST_ROWS_IN_BYTES) {
+        return [];
+      }
       return {
         _id: this.idOf(kind, start),
         stream: partition.stream,
@@ -462,12 +464,14 @@ export class RollupReading {
   ): SpanPart[] {
     if (Object.keys(this.rollup.schema.groups).length === 0) return [];
     const kind = { origin: span.origin, lengthMs };
-    return CutInParts(rows, text.length).map((cut) => ({
-      ...span,
-      _id: this.idOf(kind, span.start.getTime(), cut.part),
-      partOfMs: lengthMs,
-      ...cut,
-    }));
+    return CutInParts(rows, text.length)
+      .filter((cut) => BytesOf(cut) <= LONGEST_ROWS_IN_BYTES)
+      .map((cut) => ({
+        ...span,
+        _id: this.idOf(kind, span.start.getTime(), cut.part),
+        partOfMs: lengthMs,
+        ...cut,
+      }));
   }
 
   private async deleteReplaced(
