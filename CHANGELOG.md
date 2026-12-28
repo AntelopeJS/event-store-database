@@ -4,6 +4,18 @@
 
 [compare changes](https://github.com/AntelopeJS/event-store-database/compare/v0.1.3...v0.2.0)
 
+### ⚠️ Upgrade notes
+
+- Versions 0.1.0 to 0.1.3 could lose a rollup when two running instances declared different rollups of the same stream at the same time. A later `rewrite` or `purge` then did not reach its figures. If your instances declare different rollups of one stream, follow these steps in order:
+  1. Before you restart anything, run the find-lost script of [#41](https://github.com/AntelopeJS/event-store-database/pull/41) for your database. A restart stores the declaration again, so the script finds nothing afterwards.
+  2. Upgrade and restart every instance. An instance still on 0.1.x can lose a rollup again.
+  3. Run again every `rewrite` and `purge` made on the stream since the rollup was declared. The restart alone erases nothing.
+
+  The pull request also says what to do for a rollup that no module declares any more, and for figures that retention deleted. An empty list does not prove that nothing was lost: when in doubt, run the erasures again.
+- When an instance dies while it stores a new or changed declaration of a stream, the next start that declares that stream waits about 60 s. AntelopeJS stops a project whose start takes 120 s.
+- `aggregate` by a path of a `json` field now counts the events whose value there is a list or an object in the group of `null`. Code that read a list or an object as a group value now gets `null`.
+- On MongoDB, a rollup read about `null` in the running hour now also counts the values of another type than their field, as it does once the hour is over.
+
 ### 🔥 Performance
 
 - **rollups:** Count the missing hours of today together ([#35](https://github.com/AntelopeJS/event-store-database/pull/35))
