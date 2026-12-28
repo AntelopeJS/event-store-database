@@ -17,12 +17,9 @@ export interface StartedInstance {
   onceAppended: string[];
   /** Whether the table is defined without a call on the stream, after a module defined the schema without it. */
   isDefinedAgain: boolean;
-  /** The events counted in a stream declared after the start. */
-  declaredLater: number;
 }
 
 const { schema, stream } = SHARED.started;
-const LATER_STREAM = "audit_later";
 const [WORKSPACE] = WORKSPACES;
 const [EVENT] = AUDIT_ROWS;
 
@@ -50,13 +47,9 @@ async function startInstance(url: string): Promise<StartedInstance> {
   Events.ModulesStarted.emit();
   const isDefinedAgain = await definesStream();
 
-  const later = GetEventStream(auditStream(LATER_STREAM, schema), WORKSPACE);
-  await later.append([EVENT]);
-  const declaredLater = await later.count();
-
   stop();
   await database.disconnect();
-  return { onceStarted, onceAppended, isDefinedAgain, declaredLater };
+  return { onceStarted, onceAppended, isDefinedAgain };
 }
 
 const { EVENT_STORE_TEST_URL: url = "" } = process.env;

@@ -269,6 +269,9 @@ describe("reads of different ranges of a rollup that start together", () => {
 
   it("count the running hour fewer times than once each", async () => {
     const workspace = await workspaceOf("ada");
+    await GetEventStream(Visit, workspace).append([
+      { at: NOW, member: "ada", page: "/a" },
+    ]);
     mock.timers.tick(10 * 60_000);
     await membersOf(workspace);
     const counts = mock.method(Query.prototype, "cursor").mock;
@@ -281,12 +284,13 @@ describe("reads of different ranges of a rollup that start together", () => {
       from.map((from) => membersOf(workspace, { from })),
     );
 
-    assert.deepEqual(answers[0], ["2026-03-10 ada 1"]);
+    assert.deepEqual(answers[0], ["2026-03-10 ada 2"]);
     assert.deepEqual(answers[READS - 1], [
       "2026-03-09 ada 2",
-      "2026-03-10 ada 1",
+      "2026-03-10 ada 2",
     ]);
-    assert.ok(counts.callCount() < READS, `${counts.callCount()} counts`);
+    const { length: counted } = counts.calls;
+    assert.ok(counted > 0 && counted < READS, `${counted} counts`);
   });
 });
 
@@ -349,16 +353,18 @@ describe("the days that a read stores while another deletes the outdated ones", 
 });
 
 describe("the outdated days of a rollup", () => {
+  const workspace = randomUUID();
+
   beforeEach(() => {
     mock.timers.enable({ apis: ["Date"], now: NOW });
   });
 
-  afterEach(() => {
+  afterEach(async function leaveNothingForTheCopySuites() {
+    await GetEventStream(Visit, workspace).purge({ from: new Date(0) });
     mock.timers.reset();
   });
 
   it("go once another rollup is read, however many changes they were counted after", async () => {
-    const workspace = randomUUID();
     const visits = GetEventStream(Visit, workspace);
     const onEachDay = Array.from({ length: 501 }, (_, days) => ({
       at: new Date(YESTERDAY.getTime() - days * MS_PER_DAY),

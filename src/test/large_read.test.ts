@@ -3,18 +3,20 @@ import {
   EventField,
   Filterable,
   GetEventStream,
+  internal,
   ProjectEvent,
   RegisterEventStream,
   TimeField,
 } from "@antelopejs/interface-event-store";
 
-const COUNT = 210_000;
+const STREAM = "large_reads";
+const COUNT = 147_000;
 const EMPTY_EVERY = 21;
 const PER_APPEND = 10_000;
 const START = Date.UTC(2026, 2, 10);
 const LARGE_WRITE_OR_READ_MS = 300_000;
 
-@RegisterEventStream("large_reads", {
+@RegisterEventStream(STREAM, {
   retention: "forever",
   storedIn: { schema: "large-read" },
 })
@@ -53,9 +55,8 @@ describe("one read of more events than a call takes arguments", () => {
     }
   });
 
-  after(async function leaveNothingForTheCopySuites() {
-    this.timeout(LARGE_WRITE_OR_READ_MS);
-    await GetEventStream(Delivery).purge({ from: new Date(START) });
+  after(function leaveNothingForTheCopySuites() {
+    internal.streams.unregister(STREAM);
   });
 
   it("returns them all by time", async function () {

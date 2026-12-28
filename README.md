@@ -274,7 +274,7 @@ The purge finds the workspaces of a stream among the instances of its schema. An
 
 ## Contributing
 
-`pnpm test` runs the tests of this repository and the conformance suite of the interface, first on PostgreSQL and then on MongoDB. It starts PostgreSQL with Testcontainers, so it needs Docker. It downloads MongoDB and starts it as a replica set.
+`pnpm test` runs the tests of this repository and the conformance suite of the interface, on PostgreSQL and MongoDB at once. It starts PostgreSQL with Testcontainers, so it needs Docker. It downloads MongoDB and starts it as a replica set.
 
 To use servers you already run, set `PG_TEST_URL` and `MONGO_TEST_URL`. The tests drop and create the database `event_store_database_test` on each:
 
@@ -286,7 +286,7 @@ pnpm test
 
 The tests refuse a MongoDB that may open fewer than 64,000 files. With Docker, start it with `--ulimit nofile=64000:64000`.
 
-After a build, `pnpm run test:mongodb` runs the tests on MongoDB alone.
+After a build, `pnpm run test:postgres` or `pnpm run test:mongodb` runs one alone.
 
 The tests write rows with the table declarations of `@antelopejs/dms` and `@antelopejs/dms-api`. Keep both at a version that still declares its log table.
 
