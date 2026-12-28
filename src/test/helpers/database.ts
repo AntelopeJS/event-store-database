@@ -3,6 +3,7 @@ import { Schema } from "@antelopejs/interface-database";
 import { RegisterSchema } from "@antelopejs/interface-database-decorators";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
+import { useOwnDatabaseInterfaces } from "./own-interfaces";
 import { NEIGHBOUR_TABLE } from "./previous-rows";
 import { testDatabase } from "./test-database";
 
@@ -24,6 +25,7 @@ export async function goneSince(
 }
 
 export async function neighbourTables(): Promise<SchemaDefinition> {
+  useOwnDatabaseInterfaces();
   await import(path.join(DMS, "dist/db/tables/mcpActionProposals.table.js"));
   await RegisterSchema("dms-tenant");
   const definition = Schema.list().get("dms-tenant")?.definition ?? {};
