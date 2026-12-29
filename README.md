@@ -83,7 +83,7 @@ Each stream has a table of its name, with one column per declared field.
 | Workspace    | `event-store`, or the one `storedIn` names | One per workspace, named by its id           |
 | Project-wide | `event-store`, or the one `storedIn` names | The default one, or the one `storedIn` names |
 
-The module keeps its own notes in the schema `event-store-database`: the declared fields and rollups of each stream, the turn of the nightly purge, and the [figures of rollups](#rollups).
+The module keeps its own notes in the schema `event-store-database`: the declared fields and rollups of each stream, the turns of the nightly purge, the running instances with the [retentions](#retention) they declare, and the [figures of rollups](#rollups).
 
 ### Ids on MongoDB
 
@@ -255,7 +255,17 @@ If a field has another type than its column, PostgreSQL refuses the table. Every
 
 ## Retention
 
-Once a night, the module reads the retention of each stream and deletes the events that are too old. A retention can be a number of days, `"forever"`, or a function that answers for each workspace. One instance of the project takes the turn of the night and the others skip it. If no instance runs at `purgeHour`, the first one to run later catches up. If a purge fails, an instance tries again six hours after it began.
+Once a night, the module reads the retention of each stream and deletes the events that are too old. A retention can be a number of days, `"forever"`, or a function that answers for each workspace. If no instance runs at `purgeHour`, the first one to run later catches up.
+
+**A night applies the retentions that all the running instances declare**, so a stream or a rollup that only one of them declares is purged too. When two of them declare different retentions, the longer one applies. The purge deletes nothing:
+
+- Of a stream or a rollup that no running instance declares.
+- Of a stream or a rollup whose retention a running instance fails to read, unless the failure is about some workspaces only: the others are purged. An instance tries again six hours later.
+- Before every running instance has read its retentions for the night. Each one looks every ten minutes whether a night began, and the last `purgeHour` counts when they differ.
+
+One instance purges each stream, and the others that declare the same rollups of it skip it. If that purge fails, an instance tries again six hours after it began. An instance counts as running for an hour after its last check, so one that stops around `purgeHour` can delay the purge by an hour.
+
+**Version 0.2.0 and earlier ones apply their own retentions and share none.** Until every instance runs a later version, one of them can delete events that another instance keeps longer.
 
 The module takes one day at a time. It stores the day's figures in every rollup ever declared, then deletes the events it counted. If an instance dies in between, the next purge goes on, and no figure is lost or counted twice.
 

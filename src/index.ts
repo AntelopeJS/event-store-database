@@ -39,7 +39,7 @@ export function construct(options?: Options): void {
 export async function start(): Promise<void> {
   Events.ModulesStarted.register(defineDeclared);
   await schemas?.defineIndexed();
-  purge?.start();
+  await purge?.start();
 }
 
 /** Stops the nightly purge. A purge under way runs to its end. */

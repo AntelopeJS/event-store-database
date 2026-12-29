@@ -51,7 +51,7 @@ async function run({ now, streams }: NightlyInstance): Promise<void> {
     );
   }
   const purge = new NightlyPurge(Bookkeeping(), PURGE_HOUR);
-  purge.start();
+  await purge.start();
   process.on("message", () => {
     void purge
       .runOnce(new Date())

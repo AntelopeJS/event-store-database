@@ -67,6 +67,9 @@ describe("nightly purge", () => {
     return Object.fromEntries(await Promise.all(counted));
   }
 
+  const appendOld = () =>
+    streams.settings.append([{ at: new Date(Date.now() - 40 * MS_PER_DAY) }]);
+
   afterEach(() => {
     readRetention = () => "forever";
   });
@@ -108,38 +111,37 @@ describe("nightly purge", () => {
     });
   });
 
-  it("runs once a night, however many instances the project has", async () => {
-    let purges = 0;
-    readRetention = () => {
-      purges += 1;
-      return "forever";
-    };
+  it("purges once a night, however many instances the project has", async () => {
+    readRetention = () => ({ days: 30 });
     const tonight = twoNightsLater();
-
     await Promise.all(
       Array.from({ length: 5 }, () => instance().runOnce(tonight)),
     );
+    const before = await streams.settings.count();
+    await appendOld();
+
     await instance().runOnce(tonight);
-    assert.equal(purges, 1);
+    assert.equal(await streams.settings.count(), before + 1);
 
     await instance().runOnce(twoNightsLater());
-    assert.equal(purges, 2);
+    assert.equal(await streams.settings.count(), before);
   });
 
   it("leaves a failed purge to a later check, not to the next one", async () => {
-    let purges = 0;
+    const before = await streams.settings.count();
+    await appendOld();
     readRetention = () => {
-      purges += 1;
-      if (purges === 1) throw new Error("the settings are unreachable");
-      return "forever";
+      throw new Error("the settings are unreachable");
     };
     const tonight = twoNightsLater();
+    const failing = instance();
 
-    await assert.rejects(instance().runOnce(tonight), AggregateError);
-    await instance().runOnce(later(tonight, 1));
-    assert.equal(purges, 1);
+    await assert.rejects(failing.runOnce(tonight), AggregateError);
+    readRetention = () => ({ days: 30 });
+    await failing.runOnce(later(tonight, 1));
+    assert.equal(await streams.settings.count(), before + 1);
 
-    await instance().runOnce(later(tonight, 7));
-    assert.equal(purges, 2);
+    await failing.runOnce(later(tonight, 7));
+    assert.equal(await streams.settings.count(), before);
   });
 });
