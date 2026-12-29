@@ -6,6 +6,7 @@ import type {
 } from "@antelopejs/interface-event-store";
 
 import type { EventRow } from "./event-table";
+import type { FieldCondition } from "./event-values";
 
 export type RowProxy = ValueProxy<EventRow>;
 
@@ -28,7 +29,100 @@ export function MayReadList(path: string): boolean {
   return LIST_INDEX.test(path);
 }
 
-/** The value of a field of a row, or at a path into a `json` field. */
+/** A key that a list can hold: no text of JSON has a longer index. */
+const INDEX = /^(?:0|[1-9]\d{0,8})$/;
+const EMPTY_LIST: JsonObject[] = [];
+
+type Json = ValueProxy<JsonObject>;
+
+/** What a path of a row leads to, for a condition to test. */
+interface Place {
+  value: FieldValue;
+  /**
+   * The value, `null` when nothing is stored there. The `null` at each step keeps
+   * MongoDB from reading the rest of a path in every element of a list.
+   */
+  stored: FieldValue;
+}
+
+/**
+ * The keys of a path below its field, cut after each index but the last. A query
+ * reads one part at a time: written out as one, an index would multiply the query
+ * of PostgreSQL by those above it.
+ */
+export function PartsOf(path: string): string[][] {
+  const keys = path.split(".").slice(1);
+  const ends = keys.flatMap((key, at) => (INDEX.test(key) ? [at + 1] : []));
+  const starts = [0, ...ends.slice(0, -1)];
+  return starts.map((start, part) => keys.slice(start, starts[part + 1]));
+}
+
+export function HasIndex(path: string): boolean {
+  return path
+    .split(".")
+    .slice(1)
+    .some((key) => INDEX.test(key));
+}
+
+function storedIn(value: Json, keys: readonly string[]): Json {
+  return keys.reduce(
+    (holder, key) => holder.key(key).default(null).cast<JsonObject>(),
+    value.default(null).cast<JsonObject>(),
+  );
+}
+
+/**
+ * Whether MongoDB can read an element of a value, by the rank of its type: only
+ * booleans rank above lists in JSON. PostgreSQL ranks types in another order, so
+ * there it also holds for other values, which have no element to read.
+ */
+function mayHoldElements(value: Json): ValueProxy<boolean> {
+  const flag = value.cast<boolean>();
+  return value
+    .cast<Ordered>()
+    .ge(ValueProxy.constant(EMPTY_LIST).cast<Ordered>())
+    .and(flag.ne(true))
+    .and(flag.ne(false));
+}
+
+/**
+ * The element of a list at an index, or the member of an object by that name.
+ * MongoDB fails on an index into anything but a list, so only a list gets there.
+ */
+function elementOf(value: Json, index: string): Json {
+  const element = ValueProxy.constant([value])
+    .cast<JsonObject[]>()
+    .filter(mayHoldElements)
+    .index(0)
+    .cast<JsonObject[]>()
+    .index(Number(index));
+  return value.key(index).default(element).cast<JsonObject>();
+}
+
+/** Reads one of the {@link PartsOf} a path, `null` where it leads to nothing. */
+export function ReadPart(value: Json, part: readonly string[]): Json {
+  const at = part.findIndex((key) => INDEX.test(key));
+  if (at === -1) return storedIn(value, part);
+  const element = elementOf(storedIn(value, part.slice(0, at)), part[at]);
+  return storedIn(element, part.slice(at + 1));
+}
+
+/** Tests what parts lead to. The mapper of a list of one gets it as a variable. */
+function testThrough(
+  value: Json,
+  [part, ...below]: readonly (readonly string[])[],
+  test: (value: Json) => ValueProxy<boolean>,
+): ValueProxy<boolean> {
+  const read = ReadPart(value, part);
+  if (below.length === 0) return test(read);
+  return ValueProxy.constant([read])
+    .cast<JsonObject[]>()
+    .map((held) => testThrough(held, below, test))
+    .cast<boolean[]>()
+    .includes(true);
+}
+
+/** The value of a field of a row, or at a path without an index into a `json` field. */
 export function ValueAt(row: RowProxy, path: string): FieldValue {
   const [root, ...keys] = path.split(".");
   return keys
@@ -36,18 +130,21 @@ export function ValueAt(row: RowProxy, path: string): FieldValue {
     .cast<EventScalar | null>();
 }
 
-/**
- * The value at a path, `null` when nothing is stored there. The `null` at each
- * step keeps MongoDB from reading the rest of a path in every element of a list.
- */
-function storedAt(row: RowProxy, path: string): FieldValue {
+function testAt(
+  row: RowProxy,
+  path: string,
+  test: (place: Place) => ValueProxy<boolean>,
+): ValueProxy<boolean> {
   const [root, ...keys] = path.split(".");
-  return keys
-    .reduce(
-      (value, key) => value.key(key).default(null).cast<JsonObject>(),
-      row.key(root).default(null).cast<JsonObject>(),
-    )
-    .cast<EventScalar | null>();
+  const column = row.key(root).cast<JsonObject>();
+  if (!HasIndex(path)) {
+    const stored = storedIn(column, keys).cast<EventScalar | null>();
+    return test({ value: ValueAt(row, path), stored });
+  }
+  return testThrough(column, PartsOf(path), (value) => {
+    const stored = value.cast<EventScalar | null>();
+    return test({ value: stored, stored });
+  });
 }
 
 /**
@@ -55,16 +152,15 @@ function storedAt(row: RowProxy, path: string): FieldValue {
  * of equal to it. SQL orders nothing against `null`, so PostgreSQL drops the
  * `lt` from the plan and serves `eq` from the index of the field.
  */
-function isEmptyAt(row: RowProxy, path: string): ValueProxy<boolean> {
-  const value = ValueAt(row, path).cast<string | null>();
-  const isStoredNull = storedAt(row, path).eq(null);
+function isEmpty({ value, stored }: Place, path: string): ValueProxy<boolean> {
+  const isStoredNull = stored.eq(null);
   return value
     .eq(null)
-    .or(path.includes(".") ? isStoredNull : value.lt(null).and(isStoredNull));
-}
-
-function isFilledAt(row: RowProxy, path: string): ValueProxy<boolean> {
-  return ValueAt(row, path).ne(null).and(storedAt(row, path).ne(null));
+    .or(
+      path.includes(".")
+        ? isStoredNull
+        : value.cast<string | null>().lt(null).and(isStoredNull),
+    );
 }
 
 export function IsText(value: Ordered): value is string {
@@ -89,16 +185,17 @@ function isLike(
 
 /** Whether a number is stored at a path into a `json` field. */
 export function IsNumberAt(row: RowProxy, path: string): ValueProxy<boolean> {
-  return isLike(ValueAt(row, path).cast<Ordered>(), 0);
+  return testAt(row, path, ({ value }) => isLike(value.cast<Ordered>(), 0));
 }
 
 /** Whether a text, a number or a boolean is stored at a path, and no list or object. */
 export function IsScalarAt(row: RowProxy, path: string): ValueProxy<boolean> {
-  const value = ValueAt(row, path);
-  return isLike(value.cast<Ordered>(), "")
-    .or(IsNumberAt(row, path))
-    .or(value.eq(true))
-    .or(value.eq(false));
+  return testAt(row, path, ({ value }) =>
+    isLike(value.cast<Ordered>(), "")
+      .or(isLike(value.cast<Ordered>(), 0))
+      .or(value.eq(true))
+      .or(value.eq(false)),
+  );
 }
 
 function containing(text: string): string {
@@ -134,8 +231,18 @@ export function Meets(
       ValueProxy.constant(true).cast<boolean>(),
     );
   }
+  return testAt(row, condition.field, (place) =>
+    meetsAt(place, schema, condition),
+  );
+}
+
+function meetsAt(
+  place: Place,
+  schema: EventStreamSchema,
+  condition: FieldCondition,
+): ValueProxy<boolean> {
   const { field } = condition;
-  const value = ValueAt(row, field);
+  const { value, stored } = place;
   const ordered = value.cast<Ordered>();
   const text = value.cast<string>();
   const above = (test: ValueProxy<boolean>, operand: Ordered) =>
@@ -143,11 +250,11 @@ export function Meets(
   switch (condition.op) {
     case "eq":
       return condition.value === null
-        ? isEmptyAt(row, field)
+        ? isEmpty(place, field)
         : value.eq(condition.value);
     case "ne":
       return condition.value === null
-        ? isFilledAt(row, field)
+        ? value.ne(null).and(stored.ne(null))
         : value.ne(condition.value);
     case "in":
       return ValueProxy.constant<EventScalar[]>([...condition.value]).includes(
