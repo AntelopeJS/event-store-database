@@ -24,6 +24,7 @@ import {
   ValueAt,
 } from "./conditions";
 import type { EventRow } from "./event-table";
+import { IsNumber } from "./event-values";
 import { IsContainer } from "./stored-event";
 
 type EpochOrScalar = EventScalar | null;
@@ -96,10 +97,6 @@ function isEmpty(value: EpochOrScalar | undefined): value is null | undefined {
   return value === null || value === undefined;
 }
 
-function isFigure(value: EpochOrScalar | undefined): value is number {
-  return typeof value === "number";
-}
-
 function valueOfGroup(
   schema: EventStreamSchema,
   group: EventGroupRequest,
@@ -117,7 +114,7 @@ function figureOf(
   measure: EventMeasureRequest,
   value: EpochOrScalar | undefined,
 ): EpochOrScalar {
-  if (!isFigure(value)) {
+  if (!IsNumber(value)) {
     return measure.op === "count" || measure.op === "sum" ? 0 : null;
   }
   return measure.op !== "count" && isDate(schema, measure.path)
@@ -253,7 +250,7 @@ async function computeNumbers(
     if (
       measure.op !== "max" ||
       computed.every(
-        ({ figures }) => isFigure(figures[index]) || isEmpty(figures[index]),
+        ({ figures }) => IsNumber(figures[index]) || isEmpty(figures[index]),
       )
     ) {
       continue;

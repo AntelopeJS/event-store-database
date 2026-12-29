@@ -2,22 +2,18 @@ import type { Selection, Table } from "@antelopejs/interface-database";
 import type {
   EventCondition,
   EventPartition,
-  EventStreamDefinition,
-  EventStreamSchema,
 } from "@antelopejs/interface-event-store";
 
 import type { EventRow } from "./event-table";
 import { ReaderAt } from "./event-values";
 import { SelectEvents } from "./selection";
+import type { AdmittedStream } from "./streams";
 import { BoundsOf, type TimeRange } from "./time-range";
 
 /** The events of a partition, and what their stream is. */
-export interface EventSource {
+export interface EventSource extends AdmittedStream {
   partition: EventPartition;
   table: Table<EventRow>;
-  definition: EventStreamDefinition;
-  /** What is stored of the declarations, the rollups no longer declared included. */
-  stored: EventStreamSchema;
   /** The conditions that `EventsIn` takes the events on. Every event when left out. */
   filter?: readonly EventCondition[];
 }
