@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import path from "node:path";
 import { mock } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import type {
@@ -10,18 +13,18 @@ import type {
 } from "@antelopejs/interface-event-store";
 
 import { Bookkeeping } from "../bookkeeping";
-import { EventSchemas } from "../event-schemas";
-import { CreateProvider } from "../provider";
-import { Rollups } from "../rollups";
-import { EventStreams } from "../streams";
+import { instanceDeclaring } from "./helpers/declaring-instance";
+import type { Expiry } from "./helpers/expiring-instance";
 
 const MS_PER_MINUTE = 60_000;
+const MS_PER_HOUR = 3_600_000;
 const MS_PER_DAY = 86_400_000;
 const TODAY = Math.floor(Date.now() / MS_PER_DAY) * MS_PER_DAY;
 const NAME = "Ada Lovelace";
 const TRIES = 3;
-
-type Change = () => Promise<void>;
+const EXPIRING_INSTANCE = path.resolve(
+  "dist/test/helpers/expiring-instance.js",
+);
 
 const daysAgo = (days: number) => new Date(TODAY - days * MS_PER_DAY);
 
@@ -33,6 +36,9 @@ const daysPer = (field: string): EventRollupDefinition<[string]> => ({
 });
 
 const ROUTE_DAYS = { route_days: daysPer("route") };
+const ROUTE_HOURS = {
+  route_hours: { ...daysPer("route"), everyMs: MS_PER_HOUR },
+};
 const USER_DAYS = { user_days: daysPer("userName") };
 const USER_DAYS_WITH_LAST = {
   user_days: {
@@ -54,45 +60,11 @@ const call = (days: number, userName: string): StoredEvent => ({
 const callsFiveDaysAgo = (): StoredEvent[] =>
   [NAME, NAME, "bob"].map((userName) => call(5, userName));
 
-/** An instance of the project. `around` runs each change of its events. */
-function instanceDeclaring(
-  stream: string,
-  rollups: Record<string, EventRollupDefinition<[string]>>,
-  around: (changeEvents: Change) => Promise<void> = (change) => change(),
-): EventStoreProvider {
-  class ObservedRollups extends Rollups {
-    override purge(
-      ...[source, selection, change]: Parameters<Rollups["purge"]>
-    ) {
-      return super.purge(source, selection, () => around(change));
-    }
-
-    override rewrite(
-      ...[source, selection, set, change]: Parameters<Rollups["rewrite"]>
-    ) {
-      return super.rewrite(source, selection, set, () => around(change));
-    }
-  }
-  const open = Bookkeeping();
-  const streams = new EventStreams(open);
-  const provider = CreateProvider(
-    streams,
-    new EventSchemas(streams),
-    new ObservedRollups(open),
-  );
-  provider.streams.register(stream, {
-    name: stream,
-    scope: "workspace",
-    timeField: "at",
-    fields: {
-      at: { type: "date", filterable: true },
-      route: { type: "string", filterable: false },
-      userName: { type: "string", filterable: true },
-    },
-    rollups,
-    retention: "forever",
-  });
-  return provider;
+/** Applies a retention in a process of its own. */
+async function expireInAnotherProcess(expiry: Expiry): Promise<void> {
+  const child = fork(EXPIRING_INSTANCE);
+  child.send(expiry);
+  assert.deepEqual(await once(child, "exit"), [0, null]);
 }
 
 const userDayRows = (instance: EventStoreProvider, partition: EventPartition) =>
@@ -307,6 +279,37 @@ describe("the retention that an older instance applies", () => {
     });
   }
 
+  for (const [declared, rollups] of [
+    ["an hourly one", ROUTE_HOURS],
+    ["none", {}],
+  ] as const) {
+    it(`keeps the figures of a daily rollup of a live process when its own declares ${declared}`, async () => {
+      const live = instanceDeclaring(partition.stream, USER_DAYS);
+      const day = daysAgo(5).getTime();
+      await live.append(
+        partition,
+        [1, 2, 20].map((hour) => ({
+          ...call(5, NAME),
+          at: new Date(day + hour * MS_PER_HOUR),
+        })),
+      );
+      const rows = await userDayRows(live, partition);
+      assert.deepEqual(
+        rows.map(({ calls }) => calls),
+        [3],
+      );
+
+      await expireInAnotherProcess({
+        partition,
+        rollups,
+        nights: [day + 12 * MS_PER_HOUR, daysAgo(2).getTime()],
+      });
+
+      assert.equal(await eventsLeft(live), 0);
+      assert.deepEqual(await userDayRows(live, partition), rows);
+    });
+  }
+
   for (const [known, before, since] of [
     ["no rollup", {}, USER_DAYS],
     ["a rollup", ROUTE_DAYS, { ...ROUTE_DAYS, ...USER_DAYS }],
@@ -365,16 +368,17 @@ describe("the retention that an older instance applies", () => {
     ["the older code starts again after a rollback", ROUTE_DAYS, ROUTE_DAYS],
     ["no instance declares the rollup any more", {}, {}],
   ] as const) {
-    it(`goes on once ${when}`, async () => {
+    it(`goes on, and keeps the figures, once ${when}`, async () => {
       const older = instanceDeclaring(partition.stream, first);
       await older.append(partition, callsFiveDaysAgo());
       const newer = instanceDeclaring(partition.stream, USER_DAYS);
-      await userDayRows(newer, partition);
+      const rows = await userDayRows(newer, partition);
 
       const restarted = instanceDeclaring(partition.stream, last);
       await restarted.expireEvents(partition, daysAgo(2));
 
       assert.equal(await eventsLeft(restarted), 0);
+      assert.deepEqual(await userDayRows(newer, partition), rows);
     });
   }
 });
