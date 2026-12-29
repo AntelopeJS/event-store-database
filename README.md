@@ -83,7 +83,7 @@ Each stream has a table of its name, with one column per declared field.
 | Workspace    | `event-store`, or the one `storedIn` names | One per workspace, named by its id           |
 | Project-wide | `event-store`, or the one `storedIn` names | The default one, or the one `storedIn` names |
 
-The module keeps its own notes in the schema `event-store-database`: the declared fields and rollups of each stream, the turn of the nightly purge, and the [figures of rollups](#rollups).
+The module keeps its own notes in the schema `event-store-database`: the declared fields and rollups of each stream, the turns and [retentions](#retention) of the nightly purge, and the [figures of rollups](#rollups).
 
 ### Ids on MongoDB
 
@@ -255,11 +255,13 @@ If a field has another type than its column, PostgreSQL refuses the table. Every
 
 ## Retention
 
-Once a night, the module reads the retention of each stream and deletes the events that are too old. A retention can be a number of days, `"forever"`, or a function that answers for each workspace. One instance of the project takes the turn of the night and the others skip it. If no instance runs at `purgeHour`, the first one to run later catches up. If a purge fails, an instance tries again six hours after it began.
+Once a night, the module deletes the events older than the retention of their stream: a number of days, `"forever"`, or a function of the workspace. If no instance runs at `purgeHour`, the next one to run catches up. A failed purge runs again after six hours.
 
-The module takes one day at a time. It stores the day's figures in every rollup ever declared, then deletes the events it counted. If an instance dies in between, the next purge goes on, and no figure is lost or counted twice.
+**The longest retention that a running instance declares applies**, once all have read theirs. Nothing is deleted when none declares one, or when one cannot read its own. An instance that stops can delay the night by an hour. Version 0.2.0 and earlier apply their own only.
 
-The purge finds the workspaces of a stream among the instances of its schema. An instance that no module created with `createInstance` can be read, but the purge does not see it.
+For each day, the module stores the figures in every rollup ever declared, then deletes the events it counted. If an instance dies in between, the next purge goes on, and no figure is lost or counted twice.
+
+The purge finds the workspaces of a stream among the schema instances made with `createInstance`. It misses any other.
 
 ## Compatibility
 

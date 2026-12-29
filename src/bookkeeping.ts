@@ -8,6 +8,7 @@ import type {
   EventStreamSchema,
 } from "@antelopejs/interface-event-store";
 
+import type { ReadRetention } from "./declared-retentions";
 import type { NamedRow } from "./rollup-rows";
 import { BoundsOf, type TimeRange } from "./time-range";
 import type { Turn } from "./turns";
@@ -101,9 +102,20 @@ export interface EventChange {
   underWayUntil: Date;
 }
 
+/** An instance of the project, and the retentions it declares. */
+export interface RunningInstance {
+  _id: string;
+  /** Moved forward while the instance runs. */
+  runningUntil: Date;
+  /** The night it read its retentions for, as `YYYY-MM-DD`. Empty before the first one. */
+  night: string;
+  retentions: ReadRetention[];
+}
+
 interface BookkeepingTables {
   streams: StoredStream;
   purges: Turn;
+  instances: RunningInstance;
   kept_rows: KeptRow;
   counted_spans: StoredRows;
   event_changes: EventChange;
@@ -122,6 +134,10 @@ function defineNotes(): Schema<BookkeepingTables> {
     streams: { fields: { schema: "any" }, indexes: {} },
     purges: {
       fields: { revision: "string", heldUntil: "date", doneNight: "string" },
+      indexes: {},
+    },
+    instances: {
+      fields: { runningUntil: "date", night: "string", retentions: "any" },
       indexes: {},
     },
     kept_rows: {
