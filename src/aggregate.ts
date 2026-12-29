@@ -1,4 +1,8 @@
-import { type Selection, ValueProxy } from "@antelopejs/interface-database";
+import {
+  type Selection,
+  type Stream,
+  ValueProxy,
+} from "@antelopejs/interface-database";
 import type {
   EventAggregateRequest,
   EventAggregateRow,
@@ -9,9 +13,13 @@ import type {
 } from "@antelopejs/interface-event-store";
 
 import {
+  HasIndex,
   HoldsJson,
   IsNumberAt,
   IsScalarAt,
+  type JsonObject,
+  PartsOf,
+  ReadPart,
   type RowProxy,
   ValueAt,
 } from "./conditions";
@@ -48,12 +56,27 @@ function readingOf(
   return isDate(schema, path) ? EpochOf(value).cast<EpochOrScalar>() : value;
 }
 
+/** Reads a path, or its first part when it has an index. */
 function readingAt(
   row: RowProxy,
   schema: EventStreamSchema,
   path: string,
 ): ValueProxy<EpochOrScalar> {
-  return readingOf(ValueAt(row, path), schema, path);
+  if (!HasIndex(path)) return readingOf(ValueAt(row, path), schema, path);
+  const [root] = path.split(".");
+  return partOf(row.key(root).cast<EpochOrScalar>(), path, 0);
+}
+
+/** Reads a part of a path from what the parts before gave. */
+function partOf(
+  value: ValueProxy<EpochOrScalar>,
+  path: string,
+  index: number,
+): ValueProxy<EpochOrScalar> {
+  const part = PartsOf(path).at(index);
+  return part
+    ? ReadPart(value.cast<JsonObject>(), part).cast<EpochOrScalar>()
+    : value;
 }
 
 function groupOf(
@@ -104,10 +127,13 @@ function figureOf(
 
 function groupedColumn(
   schema: EventStreamSchema,
-  groups: readonly EventGroupRequest[],
+  { groups, measures }: EventAggregateRequest,
 ): string | undefined {
   const [group] = groups;
   if (groups.length !== 1 || !("path" in group)) return undefined;
+  if (measures.some((each) => each.op !== "count" && HasIndex(each.path))) {
+    return undefined;
+  }
   return HoldsJson(schema, group.path) ? undefined : group.path;
 }
 
@@ -136,28 +162,70 @@ async function computeByColumn(
     .run();
 }
 
+function measured(
+  measures: readonly EventMeasureRequest[],
+  read: (path: string, name: string) => ValueProxy<EpochOrScalar>,
+): Record<string, ValueProxy<EpochOrScalar>> {
+  return Object.fromEntries(
+    measures.flatMap((measure, index) =>
+      measure.op === "count"
+        ? []
+        : [[String(index), read(measure.path, String(index))]],
+    ),
+  );
+}
+
+/**
+ * Reads the parts of each path after the first, one step for each. PostgreSQL
+ * would write a step into the next one, which the `slice` prevents.
+ */
+function readParts(
+  readings: Stream<EventReadings>,
+  { groups, measures }: EventAggregateRequest,
+): Stream<EventReadings> {
+  const paths = [...groups, ...measures].flatMap((each) =>
+    "path" in each ? [each.path] : [],
+  );
+  const steps = Math.max(1, ...paths.map((path) => PartsOf(path).length)) - 1;
+  return Array.from({ length: steps }).reduce<Stream<EventReadings>>(
+    (rows, _, step) =>
+      rows
+        .slice(0)
+        .map((row) => ({
+          group: groups.map((group, index) => {
+            const value = row.key("group").index(index);
+            return "path" in group
+              ? partOf(value, group.path, step + 1)
+              : value;
+          }),
+          ...measured(measures, (path, name) =>
+            partOf(row.key(name).cast<EpochOrScalar>(), path, step + 1),
+          ),
+        }))
+        .cast<EventReadings>(),
+    readings,
+  );
+}
+
 async function compute(
   selected: Selection<EventRow>,
   schema: EventStreamSchema,
   request: EventAggregateRequest,
 ): Promise<ComputedGroup[]> {
   const { groups, measures } = request;
-  const column = groupedColumn(schema, groups);
+  const column = groupedColumn(schema, request);
   if (column !== undefined) {
     return computeByColumn(selected, schema, column, measures);
   }
-  const readings = selected
-    .map((row) => ({
-      group: groups.map((group) => groupOf(row, schema, group)),
-      ...Object.fromEntries(
-        measures.flatMap((measure, index) =>
-          measure.op === "count"
-            ? []
-            : [[String(index), readingAt(row, schema, measure.path)]],
-        ),
-      ),
-    }))
-    .cast<EventReadings>();
+  const readings = readParts(
+    selected
+      .map((row) => ({
+        group: groups.map((group) => groupOf(row, schema, group)),
+        ...measured(measures, (path) => readingAt(row, schema, path)),
+      }))
+      .cast<EventReadings>(),
+    request,
+  );
   return readings
     .group("group", (events, group) => ({
       group,
