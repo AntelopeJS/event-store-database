@@ -131,12 +131,16 @@ export class Rollups {
   }
 
   /**
-   * Keeps the figures of the events before `to`, then deletes these events. It
-   * leaves them to a newer instance when that one keeps figures of them that this
-   * one does not know.
+   * Keeps the figures of the events before `to` in every stored rollup, those that
+   * this instance does not declare included, then deletes these events. The events
+   * of a bucket that `to` cuts stay, whole, until a later call. It leaves them all
+   * to a newer instance when that one keeps figures of them that this one does not
+   * know.
    */
   async expire(source: EventSource, to: Date): Promise<void> {
-    const expired = RangeOf({ to });
+    const rollups = Object.values(source.stored.rollups ?? {});
+    const longestMs = Math.max(1, ...rollups.map(({ everyMs }) => everyMs));
+    const expired = RangeOf({ to: new Date(StartOf(to.getTime(), longestMs)) });
     if (!source.stored.rollups) {
       await this.eachExpiredDay(source, expired, async (day) => {
         await EventsIn(source, day).delete().run();
@@ -321,8 +325,8 @@ export class Rollups {
     day: TimeRange,
     { notes, checkTurn }: WritingTurn,
   ): Promise<void> {
-    const { partition, definition } = source;
-    const counting = Object.keys(definition.rollups ?? {}).map((name) => {
+    const { partition, stored } = source;
+    const counting = Object.keys(stored.rollups ?? {}).map((name) => {
       const rollup = rollupOf(source, name);
       return { rollup, rows: rollup.gathered() };
     });

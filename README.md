@@ -232,6 +232,7 @@ The purge also reads the kept rows of a stream to find its workspaces, which tak
 ### What a project must know
 
 - **Keep the clocks of the instances within a minute of each other**, for example with NTP. Otherwise, a read could store the figures of an hour before its last events arrive.
+- **A rollup that nobody declares any more still gains rows in `kept_rows`**, and no retention deletes them.
 - **Back up `kept_rows` with your data.** It holds the figures whose events are gone, and nothing can compute them again. You can empty `counted_spans` at any time, and the next read counts again.
 - Retention, `purge`, `rewrite` and `restore` take turns on the rollups of a workspace. Instances also take turns to store a new or changed declaration of a stream. When an instance dies on its turn, the next one waits up to a minute, so a start can take that much longer.
 - `rewrite` erases the old name from the stored figures before it resolves. If an instance dies while it reads the rollup during that rewrite, `counted_spans` can hold the old name until the next night. No read returns it.
@@ -256,7 +257,7 @@ If a field has another type than its column, PostgreSQL refuses the table. Every
 
 Once a night, the module reads the retention of each stream and deletes the events that are too old. A retention can be a number of days, `"forever"`, or a function that answers for each workspace. One instance of the project takes the turn of the night and the others skip it. If no instance runs at `purgeHour`, the first one to run later catches up. If a purge fails, an instance tries again six hours after it began.
 
-The module takes one day at a time. With a rollup, it stores the figures of the day, then deletes the events it counted. If an instance dies in between, the next purge goes on, and no figure is lost or counted twice.
+The module takes one day at a time. It stores the day's figures in every rollup ever declared, then deletes the events it counted. If an instance dies in between, the next purge goes on, and no figure is lost or counted twice.
 
 The purge finds the workspaces of a stream among the instances of its schema. An instance that no module created with `createInstance` can be read, but the purge does not see it.
 
