@@ -18,7 +18,6 @@ import {
   EARLIEST,
   HoldsJson,
   IsNumberAt,
-  IsText,
   MayReadList,
   Meets,
   type RowProxy,
@@ -30,6 +29,7 @@ import {
   type FieldCondition,
   FieldConditionsIn,
   IsNumber,
+  IsText,
   PlainOf,
 } from "./event-values";
 import { IsContainer } from "./stored-event";

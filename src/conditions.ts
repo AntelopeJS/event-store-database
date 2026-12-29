@@ -6,7 +6,7 @@ import type {
 } from "@antelopejs/interface-event-store";
 
 import type { EventRow } from "./event-table";
-import type { FieldCondition } from "./event-values";
+import { type FieldCondition, IsText } from "./event-values";
 
 export type RowProxy = ValueProxy<EventRow>;
 
@@ -161,10 +161,6 @@ function isEmpty({ value, stored }: Place, path: string): ValueProxy<boolean> {
         ? isStoredNull
         : value.cast<string | null>().lt(null).and(isStoredNull),
     );
-}
-
-export function IsText(value: Ordered): value is string {
-  return typeof value === "string";
 }
 
 /** The smallest value of the type of `operand`. MongoDB ranks an empty field below it. */

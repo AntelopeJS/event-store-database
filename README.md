@@ -93,9 +93,8 @@ An `append` that gives an `_id` which another workspace holds stores every other
 
 `CopyEventStreams` keeps the `_id` of each event, so a copy to MongoDB can meet the same refusal:
 
-- The other events of the page are stored, then the copy of that stream stops.
-- The other streams are copied, then the call rejects with an `AggregateError` that holds the refusal.
-- A second run stops at the same event. Purge it from the source, and append it again under another `_id`.
+- Every other event of the stream and of the other streams is still copied, then the call rejects with an `AggregateError` holding one `RefusedEventError` per refused event.
+- A second run refuses the same event again. Purge it from the source, and append it again under another `_id`.
 
 ### Indexes
 

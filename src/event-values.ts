@@ -1,5 +1,6 @@
 import type {
   EventCondition,
+  EventScalar,
   EventValue,
 } from "@antelopejs/interface-event-store";
 
@@ -12,7 +13,7 @@ export type PlainValue = string | number | boolean | null;
 export type Reader<Row> = (row: Row) => PlainValue;
 export type FieldCondition = Extract<EventCondition, { op: string }>;
 
-function isText(value: PlainValue): value is string {
+export function IsText(value: EventScalar | null): value is string {
   return typeof value === "string";
 }
 
@@ -56,21 +57,21 @@ export function ReaderAt(path: string): Reader<EventRow> {
 export function Compare(left: PlainValue, right: PlainValue): number {
   if (left === right) return 0;
   if (left === null || right === null) return left === null ? -1 : 1;
-  if (isText(left) && isText(right)) return left < right ? -1 : 1;
-  if (isText(left) || isText(right)) return isText(left) ? 1 : -1;
+  if (IsText(left) && IsText(right)) return left < right ? -1 : 1;
+  if (IsText(left) || IsText(right)) return IsText(left) ? 1 : -1;
   return Number(left) - Number(right) || (right === Number(right) ? -1 : 1);
 }
 
 function containing(text: string): (value: PlainValue) => boolean {
   const searched = text.toLowerCase();
-  return (value) => isText(value) && value.toLowerCase().includes(searched);
+  return (value) => IsText(value) && value.toLowerCase().includes(searched);
 }
 
 function ordered(
   operand: PlainValue,
   isMet: (order: number) => boolean,
 ): (value: PlainValue) => boolean {
-  const isComparable = isText(operand) ? isText : IsNumber;
+  const isComparable = IsText(operand) ? IsText : IsNumber;
   return (value) => isComparable(value) && isMet(Compare(value, operand));
 }
 
